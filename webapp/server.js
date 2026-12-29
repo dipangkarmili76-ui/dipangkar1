@@ -124,8 +124,9 @@ async function sharedRateLimit(db, key, maximum, windowMs) {
     const snap = await tx.get(ref);
     const now = Date.now();
     const data = snap.exists ? snap.data() : {};
-    if (!snap.exists || Number(data.until || 0) <= now) {
-      tx.set(ref, { count: 1, until: now + windowMs, updatedAt: new Date().toISOString() });
+    const until = data.until && typeof data.until.toMillis === 'function' ? data.until.toMillis() : new Date(data.until || 0).getTime();
+    if (!snap.exists || !Number.isFinite(until) || until <= now) {
+      tx.set(ref, { count: 1, until: new Date(now + windowMs), updatedAt: new Date().toISOString() });
       return true;
     }
     if (Number(data.count || 0) >= maximum) return false;

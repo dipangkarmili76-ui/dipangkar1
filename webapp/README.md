@@ -33,7 +33,7 @@ The server uses the Firebase Admin SDK and Google Application Default Credential
 1. Open https://console.firebase.google.com/ and create a project named DIPANGKAR, or select your existing project.
 2. Open Build → Firestore Database → Create database. Select production mode and choose a location close to your backend. Choose carefully because a Firestore database location cannot be changed later.
 3. Open Project settings → General and copy the Project ID into FIREBASE_PROJECT_ID.
-4. From this folder, run `firebase deploy --only firestore:rules,firestore:indexes` after installing and signing into the Firebase CLI. The rules deny all direct browser access; only the authenticated server using Admin SDK can access the data.
+4. From this folder, run `firebase deploy --project YOUR_FIREBASE_PROJECT_ID --only firestore:rules,firestore:indexes` after installing and signing into the Firebase CLI. The rules deny all direct browser access; only the authenticated server using Admin SDK can access the data.
 5. For local development only, create/download a service-account credential from your Google Cloud project, store it outside this repository, and set GOOGLE_APPLICATION_CREDENTIALS to its local file path. Never commit that JSON file.
 6. For Cloud Run, do not download a key. Attach a dedicated runtime service account and grant roles/datastore.user. If using Secret Manager, grant that service account roles/secretmanager.secretAccessor for the required secrets.
 
