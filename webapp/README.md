@@ -23,7 +23,7 @@ The server uses the Firebase Admin SDK and Google Application Default Credential
 
 ## Requirements
 
-- Node.js 22 or newer.
+- Node.js 24.12 or newer.
 - A Firebase project with Cloud Firestore created.
 - A service identity allowed to read and write Firestore.
 - At least one AI provider key for chat functionality.
@@ -109,4 +109,4 @@ A target of 1,000,000 downloads is a product goal, not a validated capacity figu
 - firestore.rules — deny direct client access.
 - firebase.json — Firebase CLI rules configuration.
 - .env.example — configuration template without credentials.
-- Dockerfile — container build for Node.js 22.
+- Dockerfile — container build for Node.js 24.
