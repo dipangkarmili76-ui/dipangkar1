@@ -1,0 +1,10 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // All user data is accessed through the authenticated server/Admin SDK.
+    // Never change this to public read/write.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

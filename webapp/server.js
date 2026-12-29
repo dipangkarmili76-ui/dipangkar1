@@ -3,6 +3,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { applicationDefault, getApps, initializeApp } from 'firebase-admin/app';
+import { getFirestore } from 'firebase-admin/firestore';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, 'public');
@@ -22,73 +24,41 @@ function loadEnv(file) {
   }).catch(() => {});
 }
 await loadEnv(path.join(ROOT, '.env'));
-const DATA_DIR = process.env.DATA_DIR || path.join(ROOT, 'data');
-const STORE_FILE = path.join(DATA_DIR, 'store.json');
+
 const IS_PROD = process.env.NODE_ENV === 'production';
-const PORT = Number(process.env.PORT || 4173);
-const HOST = process.env.HOST || '127.0.0.1';
+const PORT = Number(process.env.PORT || 8080);
+const HOST = process.env.HOST || (IS_PROD ? '0.0.0.0' : '127.0.0.1');
 const APP_NAME = process.env.APP_NAME || 'DIPANGKAR';
 const SESSION_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_BODY = 256 * 1024;
 const RATE = new Map();
-let writeQueue = Promise.resolve();
+let firestore;
 
-function dataKey() {
-  const value = String(process.env.DATA_ENCRYPTION_KEY || '').trim();
-  if (!value) {
-    if (IS_PROD) throw new Error('Production requires DATA_ENCRYPTION_KEY. Generate it with: openssl rand -hex 32');
-    return null;
+function firestoreDb() {
+  const projectId = String(process.env.FIREBASE_PROJECT_ID || '').trim();
+  if (!projectId) throw Object.assign(new Error('Firebase is not configured. Set FIREBASE_PROJECT_ID.'), { status: 503 });
+  if (!firestore) {
+    const existing = getApps().find((app) => app.name === 'dipangkar-web');
+    const app = existing || initializeApp({ credential: applicationDefault(), projectId }, 'dipangkar-web');
+    firestore = getFirestore(app);
   }
-  if (!/^[a-f0-9]{64}$/i.test(value)) throw new Error('DATA_ENCRYPTION_KEY must be 64 hexadecimal characters.');
-  return Buffer.from(value, 'hex');
+  return firestore;
 }
-function encodeStore(store) {
-  const plain = Buffer.from(JSON.stringify(store), 'utf8');
-  const key = dataKey();
-  if (!key) return plain;
-  const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
-  const ciphertext = Buffer.concat([cipher.update(plain), cipher.final()]);
-  const tag = cipher.getAuthTag();
-  return Buffer.from(`DIPANGKAR1:${Buffer.concat([iv, tag, ciphertext]).toString('base64')}`);
+function userDocumentId(email) {
+  return crypto.createHash('sha256').update(String(email).trim().toLowerCase()).digest('hex');
 }
-function decodeStore(raw) {
-  const input = raw.toString('utf8');
-  if (!input.startsWith('DIPANGKAR1:')) return JSON.parse(input);
-  const key = dataKey();
-  if (!key) throw new Error('Encrypted database found; restore DATA_ENCRYPTION_KEY.');
-  const packed = Buffer.from(input.slice('DIPANGKAR1:'.length), 'base64');
-  if (packed.length < 29) throw new Error('Encrypted database is incomplete.');
-  const decipher = crypto.createDecipheriv('aes-256-gcm', key, packed.subarray(0, 12));
-  decipher.setAuthTag(packed.subarray(12, 28));
-  return JSON.parse(Buffer.concat([decipher.update(packed.subarray(28)), decipher.final()]).toString('utf8'));
+function hashPassword(password, salt = crypto.randomBytes(16).toString('hex')) {
+  return { salt, hash: crypto.scryptSync(password, salt, 64).toString('hex') };
 }
-async function ensureStore() {
-  await fs.mkdir(DATA_DIR, { recursive: true, mode: 0o700 });
-  try { await fs.access(STORE_FILE); }
-  catch { await fs.writeFile(STORE_FILE, encodeStore({ users: [], sessions: [], chats: [] }), { mode: 0o600, flag: 'wx' }); }
+function verifyPassword(password, user) {
+  const actual = crypto.scryptSync(password, user.salt, 64);
+  const expected = Buffer.from(user.passwordHash || '', 'hex');
+  return actual.length === expected.length && expected.length === 64 && crypto.timingSafeEqual(actual, expected);
 }
-async function readStore() {
-  await ensureStore();
-  const parsed = decodeStore(await fs.readFile(STORE_FILE));
-  return {
-    users: Array.isArray(parsed.users) ? parsed.users : [],
-    sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [],
-    chats: Array.isArray(parsed.chats) ? parsed.chats : [],
-  };
+function safeUser(user) {
+  return { id: user.id, name: user.name, email: user.email, role: user.role || 'user' };
 }
-function updateStore(mutator) {
-  const job = writeQueue.then(async () => {
-    const db = await readStore();
-    const result = await mutator(db);
-    const tmp = `${STORE_FILE}.${process.pid}.tmp`;
-    await fs.writeFile(tmp, encodeStore(db), { mode: 0o600 });
-    await fs.rename(tmp, STORE_FILE);
-    return result;
-  });
-  writeQueue = job.catch(() => {});
-  return job;
-}
+
 
 function rateLimit(key, maximum, windowMs) {
   const now = Date.now();
@@ -104,6 +74,7 @@ function json(res, status, value, headers = {}) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...headers });
   res.end(body);
 }
+
 function cookies(header = '') {
   const out = {};
   for (const part of header.split(';')) {
@@ -114,36 +85,69 @@ function cookies(header = '') {
   return out;
 }
 function sessionCookie(token, maxAge = SESSION_MS / 1000) {
-  return `dipangkar_session=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${IS_PROD ? '; Secure' : ''}`;
+  return 'dipangkar_session=' + encodeURIComponent(token) + '; Path=/; HttpOnly; SameSite=Strict; Max-Age=' + maxAge + (IS_PROD ? '; Secure' : '');
 }
-const clearCookie = () => `dipangkar_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${IS_PROD ? '; Secure' : ''}`;
-function safeUser(u) { return { id: u.id, name: u.name, email: u.email, role: u.role }; }
-function hashPassword(password, salt = crypto.randomBytes(16).toString('hex')) {
-  return { salt, hash: crypto.scryptSync(password, salt, 64).toString('hex') };
-}
-function verifyPassword(password, user) {
-  const actual = crypto.scryptSync(password, user.salt, 64);
-  const expected = Buffer.from(user.passwordHash, 'hex');
-  return actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
-}
+const clearCookie = () => 'dipangkar_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0' + (IS_PROD ? '; Secure' : '');
 async function currentUser(req) {
   const token = cookies(req.headers.cookie || '').dipangkar_session;
   if (!token) return null;
+  const db = firestoreDb();
   const digest = crypto.createHash('sha256').update(token).digest('hex');
-  const db = await readStore();
-  const session = db.sessions.find((s) => s.digest === digest && s.expiresAt > Date.now());
-  return session ? db.users.find((u) => u.id === session.userId) || null : null;
+  const sessionRef = db.collection('sessions').doc(digest);
+  const sessionSnap = await sessionRef.get();
+  if (!sessionSnap.exists) return null;
+  const session = sessionSnap.data();
+  const expiry = session.expiresAt && typeof session.expiresAt.toMillis === 'function'
+    ? session.expiresAt.toMillis()
+    : new Date(session.expiresAt || 0).getTime();
+  if (!Number.isFinite(expiry) || expiry <= Date.now()) {
+    await sessionRef.delete().catch(() => {});
+    return null;
+  }
+  const userSnap = await db.collection('users').doc(session.userId).get();
+  return userSnap.exists ? userSnap.data() : null;
 }
 async function createSession(userId) {
   const token = crypto.randomBytes(32).toString('base64url');
   const digest = crypto.createHash('sha256').update(token).digest('hex');
-  await updateStore((db) => {
-    const now = Date.now();
-    db.sessions = db.sessions.filter((s) => s.expiresAt > now);
-    db.sessions.push({ digest, userId, expiresAt: now + SESSION_MS });
+  await firestoreDb().collection('sessions').doc(digest).set({
+    userId,
+    expiresAt: new Date(Date.now() + SESSION_MS),
+    createdAt: new Date().toISOString()
   });
   return token;
 }
+async function sharedRateLimit(db, key, maximum, windowMs) {
+  const id = crypto.createHash('sha256').update(key).digest('hex');
+  const ref = db.collection('_rateLimits').doc(id);
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const now = Date.now();
+    const data = snap.exists ? snap.data() : {};
+    if (!snap.exists || Number(data.until || 0) <= now) {
+      tx.set(ref, { count: 1, until: now + windowMs, updatedAt: new Date().toISOString() });
+      return true;
+    }
+    if (Number(data.count || 0) >= maximum) return false;
+    tx.update(ref, { count: Number(data.count || 0) + 1, updatedAt: new Date().toISOString() });
+    return true;
+  });
+}
+async function consumeDailyChatQuota(db, userId) {
+  const configured = Number(process.env.MAX_DAILY_MESSAGES_PER_USER || 20);
+  const limit = Number.isFinite(configured) ? Math.max(1, Math.min(500, Math.floor(configured))) : 20;
+  const day = new Date().toISOString().slice(0, 10);
+  const ref = db.collection('users').doc(userId).collection('usage').doc(day);
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const used = snap.exists ? Number(snap.data().messages || 0) : 0;
+    if (used >= limit) return false;
+    tx.set(ref, { messages: used + 1, updatedAt: new Date().toISOString() }, { merge: true });
+    return true;
+  });
+}
+
+
 function originAllowed(req) {
   const origin = req.headers.origin;
   if (!origin) return !IS_PROD;
@@ -173,19 +177,28 @@ function providerInfo() {
     { id: 'gemini', name: 'Gemini', configured: Boolean(process.env.GEMINI_API_KEY), model: process.env.GEMINI_MODEL || '' },
   ];
 }
+
 async function bootstrapAdmin() {
   const email = String(process.env.ADMIN_EMAIL || '').trim().toLowerCase();
   const password = String(process.env.ADMIN_PASSWORD || '');
-  if (IS_PROD && (!email || password.length < 16)) throw new Error('Set ADMIN_EMAIL and a unique ADMIN_PASSWORD (at least 16 characters) before production startup.');
-  if (!email) return;
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || password.length < 12) throw new Error('ADMIN_EMAIL is invalid or ADMIN_PASSWORD is too short (minimum 12 characters).');
-  await updateStore((db) => {
-    const current = db.users.find((u) => u.email === email);
-    if (current) { current.role = 'admin'; return; }
-    const p = hashPassword(password);
-    db.users.push({ id: crypto.randomUUID(), name: 'DIPANGKAR Owner', email, role: 'admin', salt: p.salt, passwordHash: p.hash, createdAt: new Date().toISOString() });
-  });
+  if (!email || password.length < (IS_PROD ? 16 : 12) || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    if (IS_PROD) throw new Error('Set a valid ADMIN_EMAIL and a unique ADMIN_PASSWORD of at least 16 characters.');
+    return;
+  }
+  const id = userDocumentId(email);
+  const p = hashPassword(password);
+  await firestoreDb().collection('users').doc(id).set({
+    id,
+    name: 'DIPANGKAR Owner',
+    email,
+    role: 'admin',
+    salt: p.salt,
+    passwordHash: p.hash,
+    createdAt: new Date().toISOString()
+  }, { merge: true });
 }
+
+
 function modelFor(provider, requested) {
   const envModel = provider === 'grok' ? process.env.GROK_MODEL : provider === 'gemini' ? process.env.GEMINI_MODEL : process.env.OPENROUTER_MODEL;
   return String(requested || envModel || '').trim().slice(0, 160);
@@ -218,88 +231,194 @@ async function callProvider(provider, model, messages) {
   } finally { clearTimeout(timer); }
 }
 
+
 async function api(req, res, url) {
   const route = url.pathname;
   if (req.method !== 'GET' && !originAllowed(req)) return json(res, 403, { error: 'Cross-origin request blocked.' });
   const ip = req.socket.remoteAddress || 'unknown';
-  if (route === '/api/status' && req.method === 'GET') return json(res, 200, { app: APP_NAME, providers: providerInfo(), registrationOpen: String(process.env.ALLOW_REGISTRATION || (!IS_PROD)).toLowerCase() === 'true' });
-  if (route === '/api/health' && req.method === 'GET') return json(res, 200, { ok: true });
+
+  if (route === '/api/status' && req.method === 'GET') {
+    return json(res, 200, {
+      app: APP_NAME,
+      providers: providerInfo(),
+      database: 'firestore',
+      databaseConfigured: Boolean(process.env.FIREBASE_PROJECT_ID),
+      registrationOpen: String(process.env.ALLOW_REGISTRATION || (!IS_PROD)).toLowerCase() === 'true'
+    });
+  }
+  if (route === '/api/health' && req.method === 'GET') return json(res, 200, { ok: true, service: APP_NAME });
   if (route === '/api/auth/register' && req.method === 'POST') {
-    const open = String(process.env.ALLOW_REGISTRATION || (!IS_PROD)).toLowerCase() === 'true';
-    if (!open) return json(res, 403, { error: 'Account registration is disabled by the administrator.' });
-    if (!rateLimit(`reg:${ip}`, 5, 15 * 60_000)) return json(res, 429, { error: 'Too many signup attempts. Try again later.' });
-    const b = await readBody(req); const name = String(b.name || '').trim(); const email = String(b.email || '').trim().toLowerCase(); const password = String(b.password || '');
-    if (name.length < 2 || name.length > 50 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || password.length < 12 || password.length > 200) return json(res, 400, { error: 'Use a name, valid email, and password of at least 12 characters.' });
-    const db = await readStore();
-    if (db.users.some((u) => u.email === email)) return json(res, 409, { error: 'This email is already registered.' });
-    const p = hashPassword(password); const user = { id: crypto.randomUUID(), name, email, role: (!IS_PROD && !process.env.ADMIN_EMAIL && db.users.length === 0) ? 'admin' : 'user', salt: p.salt, passwordHash: p.hash, createdAt: new Date().toISOString() };
-    let duplicateEmail = false;
-    await updateStore((store) => { if (store.users.some((u) => u.email === email)) duplicateEmail = true; else store.users.push(user); });
-    if (duplicateEmail) return json(res, 409, { error: 'This email is already registered.' });
+    if (String(process.env.ALLOW_REGISTRATION || (!IS_PROD)).toLowerCase() !== 'true') {
+      return json(res, 403, { error: 'Account registration is disabled by the administrator.' });
+    }
+    const db = firestoreDb();
+    if (!await sharedRateLimit(db, 'register:' + ip, 5, 15 * 60_000)) {
+      return json(res, 429, { error: 'Too many signup attempts. Try again later.' });
+    }
+    const b = await readBody(req);
+    const name = String(b.name || '').trim();
+    const email = String(b.email || '').trim().toLowerCase();
+    const password = String(b.password || '');
+    if (name.length < 2 || name.length > 50 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || password.length < 12 || password.length > 200) {
+      return json(res, 400, { error: 'Use a name, valid email, and password of at least 12 characters.' });
+    }
+    if (email === String(process.env.ADMIN_EMAIL || '').trim().toLowerCase()) {
+      return json(res, 409, { error: 'This owner email is reserved.' });
+    }
+    const id = userDocumentId(email);
+    const p = hashPassword(password);
+    const user = { id, name, email, role: 'user', salt: p.salt, passwordHash: p.hash, createdAt: new Date().toISOString() };
+    const userRef = db.collection('users').doc(id);
+    const created = await db.runTransaction(async (tx) => {
+      const existing = await tx.get(userRef);
+      if (existing.exists) return false;
+      tx.create(userRef, user);
+      return true;
+    });
+    if (!created) return json(res, 409, { error: 'This email is already registered.' });
     const token = await createSession(user.id);
     return json(res, 201, { user: safeUser(user) }, { 'Set-Cookie': sessionCookie(token) });
   }
+
   if (route === '/api/auth/login' && req.method === 'POST') {
-    if (!rateLimit(`login:${ip}`, 10, 15 * 60_000)) return json(res, 429, { error: 'Too many login attempts. Try later.' });
-    const b = await readBody(req); const email = String(b.email || '').trim().toLowerCase(); const password = String(b.password || '');
-    const db = await readStore(); const user = db.users.find((u) => u.email === email);
-    if (!user || password.length > 200 || !verifyPassword(password, user)) return json(res, 401, { error: 'Email or password is incorrect.' });
+    const db = firestoreDb();
+    if (!await sharedRateLimit(db, 'login:' + ip, 10, 15 * 60_000)) {
+      return json(res, 429, { error: 'Too many login attempts. Try later.' });
+    }
+    const b = await readBody(req);
+    const email = String(b.email || '').trim().toLowerCase();
+    const password = String(b.password || '');
+    if (!email || password.length > 200) return json(res, 401, { error: 'Email or password is incorrect.' });
+    const userSnap = await db.collection('users').doc(userDocumentId(email)).get();
+    const user = userSnap.exists ? userSnap.data() : null;
+    if (!user || !verifyPassword(password, user)) return json(res, 401, { error: 'Email or password is incorrect.' });
     const token = await createSession(user.id);
     return json(res, 200, { user: safeUser(user) }, { 'Set-Cookie': sessionCookie(token) });
   }
+
   if (route === '/api/auth/logout' && req.method === 'POST') {
     const token = cookies(req.headers.cookie || '').dipangkar_session;
-    if (token) { const digest = crypto.createHash('sha256').update(token).digest('hex'); await updateStore((db) => { db.sessions = db.sessions.filter((s) => s.digest !== digest); }); }
+    if (token) {
+      const digest = crypto.createHash('sha256').update(token).digest('hex');
+      await firestoreDb().collection('sessions').doc(digest).delete().catch(() => {});
+    }
     return json(res, 200, { ok: true }, { 'Set-Cookie': clearCookie() });
   }
+
   if (route === '/api/auth/me' && req.method === 'GET') {
-    const user = await currentUser(req); return json(res, 200, { user: user ? safeUser(user) : null });
+    const user = await currentUser(req);
+    return json(res, 200, { user: user ? safeUser(user) : null });
   }
+
   const user = await currentUser(req);
   if (!user) return json(res, 401, { error: 'Please sign in first.' });
+  const db = firestoreDb();
+  const chatsRef = db.collection('users').doc(user.id).collection('chats');
+
   if (route === '/api/chats' && req.method === 'GET') {
-    const db = await readStore(); const chats = db.chats.filter((c) => c.userId === user.id).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map((c) => ({ id: c.id, title: c.title, updatedAt: c.updatedAt }));
+    const snap = await chatsRef.orderBy('updatedAt', 'desc').limit(100).get();
+    const chats = snap.docs.map((doc) => {
+      const chat = doc.data();
+      return { id: doc.id, title: chat.title || 'New chat', updatedAt: chat.updatedAt || '' };
+    });
     return json(res, 200, { chats });
   }
+
   if (route === '/api/chats' && req.method === 'POST') {
-    const b = await readBody(req); const now = new Date().toISOString(); const chat = { id: crypto.randomUUID(), userId: user.id, title: String(b.title || 'New chat').trim().slice(0, 70) || 'New chat', createdAt: now, updatedAt: now, messages: [] };
-    await updateStore((db) => db.chats.push(chat)); return json(res, 201, { chat: { id: chat.id, title: chat.title, messages: [] } });
+    const b = await readBody(req);
+    const now = new Date().toISOString();
+    const ref = chatsRef.doc();
+    const chat = { id: ref.id, userId: user.id, title: String(b.title || 'New chat').trim().slice(0, 70) || 'New chat', createdAt: now, updatedAt: now, messageCount: 0 };
+    await ref.create(chat);
+    return json(res, 201, { chat: { id: chat.id, title: chat.title, messages: [] } });
   }
+
   const chatMatch = route.match(/^\/api\/chats\/([a-f0-9-]+)$/i);
   if (chatMatch && req.method === 'GET') {
-    const db = await readStore(); const chat = db.chats.find((c) => c.id === chatMatch[1] && c.userId === user.id);
-    return chat ? json(res, 200, { chat: { id: chat.id, title: chat.title, messages: chat.messages } }) : json(res, 404, { error: 'Chat not found.' });
+    const ref = chatsRef.doc(chatMatch[1]);
+    const chatSnap = await ref.get();
+    if (!chatSnap.exists) return json(res, 404, { error: 'Chat not found.' });
+    const messageSnap = await ref.collection('messages').orderBy('createdAt', 'asc').limit(200).get();
+    const messages = messageSnap.docs.map((doc) => {
+      const m = doc.data();
+      return { role: m.role, content: m.content, createdAt: m.createdAt };
+    });
+    const chat = chatSnap.data();
+    return json(res, 200, { chat: { id: ref.id, title: chat.title || 'Conversation', messages } });
   }
+
   if (chatMatch && req.method === 'DELETE') {
-    let deleted = false; await updateStore((db) => { const before = db.chats.length; db.chats = db.chats.filter((c) => !(c.id === chatMatch[1] && c.userId === user.id)); deleted = before !== db.chats.length; });
-    return json(res, deleted ? 200 : 404, deleted ? { ok: true } : { error: 'Chat not found.' });
+    const ref = chatsRef.doc(chatMatch[1]);
+    const chatSnap = await ref.get();
+    if (!chatSnap.exists) return json(res, 404, { error: 'Chat not found.' });
+    while (true) {
+      const batchSnap = await ref.collection('messages').limit(400).get();
+      if (batchSnap.empty) break;
+      const batch = db.batch();
+      batchSnap.docs.forEach((doc) => batch.delete(doc.ref));
+      await batch.commit();
+    }
+    await ref.delete();
+    return json(res, 200, { ok: true });
   }
+
   if (route === '/api/chat' && req.method === 'POST') {
-    if (!rateLimit(`chat:${user.id}`, 15, 60_000)) return json(res, 429, { error: 'Message limit reached. Please wait a minute.' });
-    const b = await readBody(req); const provider = String(b.provider || 'openrouter'); const message = String(b.message || '').trim(); const chatId = String(b.chatId || '');
+    if (!rateLimit('chat:' + user.id, 15, 60_000)) {
+      return json(res, 429, { error: 'Message limit reached. Please wait a minute.' });
+    }
+    const b = await readBody(req);
+    const provider = String(b.provider || 'openrouter');
+    const message = String(b.message || '').trim();
+    const chatId = String(b.chatId || '');
     const allowed = ['openrouter', 'grok', 'gemini'];
     if (!allowed.includes(provider)) return json(res, 400, { error: 'Select a supported AI provider.' });
     const key = provider === 'grok' ? process.env.XAI_API_KEY : provider === 'gemini' ? process.env.GEMINI_API_KEY : process.env.OPENROUTER_API_KEY;
-    if (!key) return json(res, 400, { error: `${provider} API key is not configured on the server.` });
-    const model = modelFor(provider, b.model); if (!model) return json(res, 400, { error: 'Set a model ID in the model field or server .env.' });
+    if (!key) return json(res, 400, { error: provider + ' API key is not configured on the server.' });
+    const model = modelFor(provider, b.model);
+    if (!model) return json(res, 400, { error: 'Set a model ID in the model field or server environment.' });
     if (!message || message.length > 12_000) return json(res, 400, { error: 'Message must be between 1 and 12,000 characters.' });
-    const db = await readStore(); const chat = db.chats.find((c) => c.id === chatId && c.userId === user.id);
-    if (!chat) return json(res, 404, { error: 'Chat not found.' });
-    const previous = chat.messages.slice(-12).map((m) => ({ role: m.role, content: m.content }));
-    const messages = [{ role: 'system', content: 'You are DIPANGKAR, a helpful and careful AI assistant. Be accurate, clearly state uncertainty, and answer in the user\'s language.' }, ...previous, { role: 'user', content: message }];
-    await updateStore((store) => { const target = store.chats.find((c) => c.id === chatId && c.userId === user.id); target.messages.push({ role: 'user', content: message, createdAt: new Date().toISOString() }); if (target.messages.length === 1 && target.title === 'New chat') target.title = message.slice(0, 55); target.updatedAt = new Date().toISOString(); });
+
+    const chatRef = chatsRef.doc(chatId);
+    const chatSnap = await chatRef.get();
+    if (!chatSnap.exists) return json(res, 404, { error: 'Chat not found.' });
+    if (!await consumeDailyChatQuota(db, user.id)) {
+      return json(res, 429, { error: 'Daily message allowance reached. Try again tomorrow.' });
+    }
+
+    const historySnap = await chatRef.collection('messages').orderBy('createdAt', 'desc').limit(12).get();
+    const previous = historySnap.docs.reverse().map((doc) => {
+      const m = doc.data();
+      return { role: m.role, content: m.content };
+    });
+    const messages = [
+      { role: 'system', content: 'You are DIPANGKAR, a helpful and careful AI assistant. Be accurate, clearly state uncertainty, and answer in the user\\'s language.' },
+      ...previous,
+      { role: 'user', content: message }
+    ];
+    const now = new Date().toISOString();
+    await chatRef.collection('messages').add({ role: 'user', content: message, createdAt: now });
+    const chatData = chatSnap.data();
+    const update = { updatedAt: now, messageCount: Number(chatData.messageCount || 0) + 1 };
+    if (Number(chatData.messageCount || 0) === 0 && chatData.title === 'New chat') update.title = message.slice(0, 55);
+    await chatRef.update(update);
+
     try {
       const answer = await callProvider(provider, model, messages);
-      await updateStore((store) => { const target = store.chats.find((c) => c.id === chatId && c.userId === user.id); if (target) { target.messages.push({ role: 'assistant', content: answer, createdAt: new Date().toISOString(), provider, model }); target.updatedAt = new Date().toISOString(); } });
+      const answerTime = new Date().toISOString();
+      await chatRef.collection('messages').add({ role: 'assistant', content: answer, createdAt: answerTime, provider, model });
+      await chatRef.update({ updatedAt: answerTime, messageCount: Number(chatData.messageCount || 0) + 2 });
       return json(res, 200, { answer, provider, model });
     } catch (error) {
-      console.error('[DIPANGKAR provider]', error.message);
-      const safe = String(error.message || 'AI provider request failed.').replace(/(?:sk-|xai-|AIza)[A-Za-z0-9_\-]{8,}/g, '[redacted]').slice(0, 240);
+      console.error('[DIPANGKAR provider]', String(error.message || 'Provider request failed.').slice(0, 160));
+      const safe = String(error.message || 'AI provider request failed.')
+        .replace(/(?:sk-|xai-|AIza)[A-Za-z0-9_\-]{8,}/g, '[redacted]')
+        .slice(0, 240);
       return json(res, 502, { error: safe });
     }
   }
   return json(res, 404, { error: 'API route not found.' });
 }
+
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json' };
 async function staticFile(req, res, url) {
@@ -333,12 +452,19 @@ const server = http.createServer(async (req, res) => {
 });
 
 if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) throw new Error('PORT must be a valid TCP port.');
-if (IS_PROD) dataKey();
-await ensureStore();
-await bootstrapAdmin();
+if (IS_PROD && (!process.env.FIREBASE_PROJECT_ID || !process.env.ADMIN_EMAIL || !process.env.ADMIN_PASSWORD)) {
+  throw new Error('Production requires FIREBASE_PROJECT_ID, ADMIN_EMAIL, and ADMIN_PASSWORD.');
+}
+await bootstrapAdmin().catch((error) => {
+  if (IS_PROD || process.env.FIREBASE_PROJECT_ID) throw error;
+  console.warn('[DIPANGKAR] Firebase admin bootstrap skipped: ' + error.message);
+});
+server.requestTimeout = 30_000;
+server.headersTimeout = 35_000;
+server.keepAliveTimeout = 65_000;
+
 server.listen(PORT, HOST, () => {
-  if (!process.env.DATA_ENCRYPTION_KEY) console.warn('WARNING: local database is not encrypted at rest; configure DATA_ENCRYPTION_KEY.');
-  console.log(`\n◈ ${APP_NAME} is running at http://${HOST}:${PORT}`);
-  console.log(`Mode: ${IS_PROD ? 'production' : 'development'} | Signup: ${String(process.env.ALLOW_REGISTRATION || (!IS_PROD)).toLowerCase() === 'true' ? 'open' : 'closed'}`);
+  console.log(`\n◈ ${APP_NAME} is running on ${HOST}:${PORT}`);
+  console.log(`Mode: ${IS_PROD ? 'production' : 'development'} | Database: Firestore | Signup: ${String(process.env.ALLOW_REGISTRATION || (!IS_PROD)).toLowerCase() === 'true' ? 'open' : 'closed'}`);
   console.log(`Providers: ${providerInfo().map((p) => `${p.name}=${p.configured ? 'configured' : 'not set'}`).join(', ')}`);
 });

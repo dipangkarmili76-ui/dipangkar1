@@ -1,65 +1,114 @@
 # DIPANGKAR WebApp
 
-A mobile-friendly, original DIPANGKAR AI workspace. This is an additive web project under `webapp/`; it does not replace or modify the Android app at the repository root.
+A responsive DIPANGKAR AI workspace. The web app is isolated under \`webapp/\`; the Android project at the repository root is not modified by this web backend change.
 
-## Included
+## Features
 
-- Responsive dark command-center interface with animated orb and reduced-motion support.
-- Sign-in, sign-up (configurable), sign-out, and per-account chat history.
-- Server-side integrations for OpenRouter, xAI Grok, and Google Gemini.
-- Password hashing with Node.js `scrypt`; random opaque sessions stored as SHA-256 digests; HttpOnly + SameSite=Strict session cookies.
-- Encrypted local database option using AES-256-GCM, atomic file writes, rate limits, request-size limits, same-origin mutation checks, and browser security headers.
-- No API keys or database credentials are included in the repository or browser JavaScript.
-- Zero runtime npm dependencies; Node.js built-ins only.
+- Responsive dark AI workspace with animated core and reduced-motion support.
+- Sign-in, sign-up, sign-out and private per-user conversation history.
+- Server-side OpenRouter, xAI Grok and Google Gemini adapters. Provider keys are never sent to browser code.
+- Firestore-backed user, session, chat, message and daily-usage records.
+- Passwords hashed with Node.js scrypt; session tokens are random and only SHA-256 digests are stored.
+- HttpOnly, SameSite=Strict cookies, same-origin mutation checks, rate limits, request size limits and browser security headers.
+- Distributed login/signup throttling and a Firestore transaction-based per-user daily message quota.
+- No client-side access to Firestore; the server uses Firebase Admin SDK.
 
-## Run on Android / Termux or a computer
+## Important status
 
-1. Install Node.js 20.9 or newer.
-2. Open a terminal in `webapp/` and run:
+This is a production-oriented foundation, **not a guarantee that 1,000,000 downloads or concurrent users are already supported**. There has been no independent penetration test, production load test, Firebase project provisioning, live API-key verification or public deployment. Keep registration closed until setup and testing are complete.
 
-   ```sh
-   cp .env.example .env
-   openssl rand -hex 32
-   ```
+The server uses the Firebase Admin SDK and Google Application Default Credentials. On Cloud Run, attach a dedicated service account with the minimum required Firestore permissions. Do not place service-account JSON, AI API keys, or private credentials in GitHub or browser code.
 
-3. Put the generated 64-character value in `DATA_ENCRYPTION_KEY` in `.env`.
-4. Add at least one real key to `OPENROUTER_API_KEY`, `XAI_API_KEY`, or `GEMINI_API_KEY`.
-5. Set the corresponding model ID in `OPENROUTER_MODEL`, `GROK_MODEL`, or `GEMINI_MODEL`. Use a model ID that your provider account currently allows.
-6. Run `npm run check`, then `npm start`.
-7. Open `http://127.0.0.1:4173` on the same device.
+## Requirements
 
-There is no `npm install` step.
+- Node.js 22 or newer.
+- A Firebase project with Cloud Firestore created.
+- A service identity allowed to read and write Firestore.
+- At least one AI provider key for chat functionality.
 
-## Production deployment checklist
+## Firebase setup
 
-Use a Node.js host that provides HTTPS and persistent disk (or replace the local JSON store with a managed database before horizontal scaling). Configure all of the following as private environment variables in the host dashboard, not in GitHub source files:
+1. Open the [Firebase Console](https://console.firebase.google.com/) and create a project named DIPANGKAR (or select your existing project).
+2. Open **Build → Firestore Database → Create database**. Select a production mode database and choose a location close to your backend. Choose carefully: a Firestore database location cannot be changed later.
+3. Open **Project settings → General** and copy the Project ID into \`FIREBASE_PROJECT_ID\`.
+4. In **Firestore → Rules**, deploy the \`firestore.rules\` file in this folder. All browser direct reads/writes are denied. The server uses the Admin SDK and must be protected by server authentication.
+5. For local development only, create/download a service-account credential from your Google Cloud project, store it outside this repository, and set \`GOOGLE_APPLICATION_CREDENTIALS\` to its local file path. Never commit that JSON file.
+6. For Cloud Run, do not download a key. Attach a dedicated runtime service account to the service and grant only the required Firestore access.
 
-- `NODE_ENV=production`
-- `HOST=0.0.0.0`
-- `APP_ORIGIN=https://your-real-domain.example`
-- `ADMIN_EMAIL=your-owner-email`
-- `ADMIN_PASSWORD` (unique, randomly generated, 16+ characters)
-- `DATA_ENCRYPTION_KEY` (64 hex characters; back it up separately)
-- One or more provider API keys
-- `ALLOW_REGISTRATION=false` until your signup policy, quotas, and abuse controls are ready
+## Local run
 
-If TLS terminates at a reverse proxy, set `TRUST_PROXY=true` only when that proxy is yours and overwrites `X-Forwarded-Proto`. Keep persistent storage mounted at `data/`. Back up the database and encryption key separately. Do not run multiple server instances against the same JSON file.
+From this directory:
 
-The app uses HTTPS in production (Secure cookies and HSTS). Do not expose a production instance over plain HTTP. Provider requests are made server-to-server; browser code never receives provider keys.
+\`\`\`sh
+cp .env.example .env
+\`\`\`
 
-## Database and Firebase
+Set \`FIREBASE_PROJECT_ID\`, \`GOOGLE_APPLICATION_CREDENTIALS\`, \`ADMIN_EMAIL\`, and \`ADMIN_PASSWORD\` in \`.env\`. Add one or more AI keys and corresponding model IDs.
 
-The current implementation includes a small single-instance database stored in `data/store.json`; set `DATA_ENCRYPTION_KEY` to protect the file with AES-256-GCM. It is not Firebase and is not intended for multi-instance or large-scale public SaaS use. For a public multi-user launch, migrate the data layer to Firestore or PostgreSQL with proper per-user access rules, backups, quotas, and monitoring. A Firebase project cannot be provisioned from this repository: it must be created in your Google account, and its service credentials must be added privately to the hosting provider. Never paste a Firebase service-account JSON or private key into GitHub, source code, or chat.
+\`\`\`sh
+npm install
+npm run check
+npm start
+\`\`\`
 
-## Security limits — read before publishing
+Open \`http://127.0.0.1:4173\`. The local machine must be able to reach Google APIs. Do not share your \`.env\` or credentials.
 
-No website can be guaranteed “unhackable”. This starter adds common baseline protections, but it has not had an independent penetration test, production load test, or a live cloud deployment audit. The built-in local JSON database is suitable only for development and a small single-instance test. Before inviting the public, use a managed database, email verification, password reset, stronger account abuse controls, per-user/token spending quotas, backups, centralized logging, dependency/security scanning, and an independent security review.
+## Cloud Run deployment (India region example)
 
-Users share the provider API keys configured by the owner, so their usage can spend the owner's provider balance. Keep signup closed until quotas and usage policies are implemented.
+Cloud Run is used for the stateless Node.js backend; Firestore stores shared data across instances. Start with a low maximum instance count and raise it only after load testing and budget alerts.
+
+1. In Google Cloud, link billing to the project if Cloud Run or other services require the Blaze/pay-as-you-go plan. Configure a monthly budget and billing alerts before deploying.
+2. Enable Cloud Run, Cloud Build, Artifact Registry and Firestore APIs.
+3. Create a dedicated runtime service account and grant the minimum Firestore role needed by the backend.
+4. Store \`OPENROUTER_API_KEY\`, \`XAI_API_KEY\`, \`GEMINI_API_KEY\`, and the owner password in Secret Manager.
+5. From a trusted terminal with Google Cloud CLI authenticated, run from this \`webapp/\` folder (replace the placeholders):
+
+\`\`\`sh
+gcloud run deploy dipangkar-web \\
+  --source . \\
+  --region asia-south1 \\
+  --service-account YOUR_RUNTIME_SERVICE_ACCOUNT \\
+  --allow-unauthenticated \\
+  --max 3 \\
+  --memory 1Gi \\
+  --cpu 1 \\
+  --timeout 120 \\
+  --set-env-vars NODE_ENV=production,HOST=0.0.0.0,PORT=8080,FIREBASE_PROJECT_ID=YOUR_FIREBASE_PROJECT_ID,APP_ORIGIN=https://YOUR_DOMAIN,ADMIN_EMAIL=YOUR_OWNER_EMAIL,ALLOW_REGISTRATION=false,MAX_DAILY_MESSAGES_PER_USER=20 \\
+  --set-secrets ADMIN_PASSWORD=YOUR_ADMIN_PASSWORD_SECRET:latest,OPENROUTER_API_KEY=YOUR_OPENROUTER_SECRET:latest,XAI_API_KEY=YOUR_XAI_SECRET:latest,GEMINI_API_KEY=YOUR_GEMINI_SECRET:latest
+\`\`\`
+
+If a provider is unused, omit its secret mapping. Connect a custom HTTPS domain after the first successful deployment and set \`APP_ORIGIN\` to the exact HTTPS origin. Do not enable signup until verification, user policies, cost limits and monitoring are ready.
+
+## Data layout
+
+- \`users/{sha256-email}\` — account profile and scrypt password hash.
+- \`sessions/{sha256-session-token}\` — session digest, user ID and expiry.
+- \`users/{userId}/chats/{chatId}\` — conversation metadata.
+- \`users/{userId}/chats/{chatId}/messages/{messageId}\` — messages.
+- \`users/{userId}/usage/{yyyy-mm-dd}\` — daily chat allowance counters.
+- \`_rateLimits/{sha256-key}\` — shared signup/login rate-limit counters.
+
+Firestore security rules intentionally deny browser access. User authorization is enforced by the server before accessing a user's chat path.
+
+## Capacity and cost
+
+Firestore, Cloud Run, network egress and AI-provider usage are quota/billing based. The Firestore free tier is limited (currently 1 GiB stored data, 50,000 reads/day, 20,000 writes/day, 20,000 deletes/day and 10 GiB outbound transfer/month). Firebase Authentication and Hosting quotas are different products and do not make AI inference free. Cloud Run has a monthly no-cost request/compute allowance, but production scale may exceed it. Review official pricing and create billing alerts before inviting users.
+
+A target of 1,000,000 downloads is a product goal, not a validated capacity figure. Downloads are not the same as daily active users or concurrent users. Before a public launch at that scale, run staged load tests, measure Firestore reads/writes and connection load, raise Cloud Run quotas as needed, add centralized abuse monitoring, per-account and global spend controls, backups, alerting, and an independent security review.
+
+## API key and security notes
+
+- Add AI keys as Cloud Run Secret Manager secrets, not in this repository.
+- Never paste API keys or service-account JSON into chat.
+- Provider accounts may bill for every user's calls. The per-user daily limit is only an application-side safeguard; also set provider-side spending limits where available and monitor usage.
+- No web service is 100% unhackable. Review the security configuration and test it before public launch.
+- Add an appropriate Privacy Policy, Terms, data-deletion flow, user support contact and applicable India compliance review before collecting public customer data.
 
 ## Files
 
-- `server.js` — API server, auth/session handling, encryption, AI provider adapters, static hosting, and security headers.
-- `public/` — client interface and assets. No secret values belong here.
-- `.env.example` — safe configuration template.
-- `data/` — created at runtime; database files are excluded from Git.
+- \`server.js\` — HTTP server, Firestore persistence, auth/session handling and AI adapters.
+- \`public/\` — browser interface.
+- \`firestore.rules\` — deny direct client access.
+- \`firebase.json\` — Firebase CLI rules configuration.
+- \`.env.example\` — configuration template without credentials.
+- \`Dockerfile\` — container build for Node.js 22.
