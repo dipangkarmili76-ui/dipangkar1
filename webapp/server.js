@@ -391,7 +391,7 @@ async function api(req, res, url) {
       return { role: m.role, content: m.content };
     });
     const messages = [
-      { role: 'system', content: 'You are DIPANGKAR, a helpful and careful AI assistant. Be accurate, clearly state uncertainty, and answer in the user's language.' },
+      { role: 'system', content: "You are DIPANGKAR, a helpful and careful AI assistant. Be accurate, clearly state uncertainty, and answer in the user's language." },
       ...previous,
       { role: 'user', content: message }
     ];
