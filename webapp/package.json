@@ -1,0 +1,9 @@
+{
+  "name": "dipangkar-webapp",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "DIPANGKAR private AI workspace",
+  "engines": { "node": ">=20.9.0" },
+  "scripts": { "start": "node server.js", "check": "node --check server.js && node --check public/app.js" }
+}
