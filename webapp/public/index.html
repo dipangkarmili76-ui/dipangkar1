@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#080b13">
+  <meta name="description" content="DIPANGKAR — your private AI workspace.">
+  <title>DIPANGKAR — AI Workspace</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <div class="ambient ambient-a"></div><div class="ambient ambient-b"></div>
+  <header class="topbar"><a class="brand" href="/"><span class="brand-mark"><i></i></span><span>DIPANGKAR</span></a><div class="top-actions"><span class="secure-label"><b></b> PRIVATE WORKSPACE</span><button id="logout" class="ghost hidden">Sign out</button></div></header>
+  <main id="app" class="app-shell">
+    <section id="auth" class="auth-card">
+      <div class="orb-wrap"><div class="orbit orbit-one"></div><div class="orbit orbit-two"></div><div class="orb"><span></span></div></div>
+      <p class="eyebrow">YOUR INTELLIGENCE WORKSPACE</p><h1>Think beyond limits.</h1><p class="sub">One private space for ideas, research and creation.</p>
+      <div class="auth-tabs"><button class="active" data-mode="login">Sign in</button><button data-mode="register" id="register-tab">Create account</button></div>
+      <form id="auth-form"><label id="name-wrap" class="hidden">Name<input name="name" minlength="2" maxlength="50" autocomplete="name"></label><label>Email<input name="email" type="email" required autocomplete="username" placeholder="you@example.com"></label><label>Password<input name="password" type="password" required minlength="12" autocomplete="current-password" placeholder="At least 12 characters"></label><button class="primary" type="submit" id="auth-submit">Sign in</button><p class="hint">Your password is never sent to an AI provider.</p></form>
+    </section>
+    <section id="workspace" class="workspace hidden">
+      <aside class="sidebar"><div class="side-head"><span>YOUR CHATS</span><button id="new-chat" class="new-chat">＋ New</button></div><div id="chat-list" class="chat-list"></div><div class="side-bottom"><span class="shield">◈</span><span>Private by design</span></div></aside>
+      <section class="chat-panel"><div class="chat-heading"><div><p class="eyebrow">DIPANGKAR AI</p><h2 id="chat-title">New conversation</h2></div><div class="controls"><select id="provider"><option value="openrouter">OpenRouter</option><option value="grok">Grok · xAI</option><option value="gemini">Gemini</option></select><input id="model" aria-label="Model ID" placeholder="Model ID (required)" autocomplete="off"></div></div>
+        <div id="messages" class="messages"><div class="welcome"><div class="mini-orb"></div><h3>What shall we explore?</h3><p>Ask a question, write code, or start with an idea.</p></div></div>
+        <form id="chat-form" class="composer"><textarea id="prompt" rows="1" maxlength="12000" placeholder="Message DIPANGKAR…" required></textarea><button class="send" type="submit" aria-label="Send message">↑</button><div class="composer-foot">AI can make mistakes. Verify important information.</div></form>
+      </section>
+    </section>
+  </main>
+  <div id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>
