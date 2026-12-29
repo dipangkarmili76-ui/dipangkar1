@@ -86,7 +86,7 @@ If a provider is unused, omit its secret mapping. Connect a custom HTTPS domain 
 - users/{userId}/usage/{yyyy-mm-dd} — daily chat allowance counters.
 - _rateLimits/{sha256-key} — shared signup/login rate-limit counters.
 
-Firestore security rules intentionally deny browser access. User authorization is enforced by the server before accessing a user's chat path. Enable Firestore TTL for sessions.expiresAt and _rateLimits.until by deploying the included indexes configuration.
+Firestore security rules intentionally deny browser access. User authorization is enforced by the server before accessing a user's chat path. Enable Firestore TTL for sessions.expiresAt, _rateLimits.until and usage.expiresAt by deploying the included indexes configuration. Daily usage counters expire after 30 days.
 
 ## Capacity and cost
 

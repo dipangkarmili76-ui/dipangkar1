@@ -12,6 +12,12 @@
       "fieldPath": "until",
       "ttl": true,
       "indexes": []
+    },
+    {
+      "collectionGroup": "usage",
+      "fieldPath": "expiresAt",
+      "ttl": true,
+      "indexes": []
     }
   ]
 }

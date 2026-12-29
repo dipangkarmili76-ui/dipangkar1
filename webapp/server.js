@@ -143,7 +143,7 @@ async function consumeDailyChatQuota(db, userId) {
     const snap = await tx.get(ref);
     const used = snap.exists ? Number(snap.data().messages || 0) : 0;
     if (used >= limit) return false;
-    tx.set(ref, { messages: used + 1, updatedAt: new Date().toISOString() }, { merge: true });
+    tx.set(ref, { messages: used + 1, updatedAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000) }, { merge: true });
     return true;
   });
 }
