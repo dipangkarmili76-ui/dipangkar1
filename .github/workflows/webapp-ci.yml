@@ -5,11 +5,13 @@ on:
     paths:
       - "webapp/**"
       - ".github/workflows/webapp-ci.yml"
+      - ".github/workflows/cloudflare-deploy.yml"
   push:
     branches: [main]
     paths:
       - "webapp/**"
       - ".github/workflows/webapp-ci.yml"
+      - ".github/workflows/cloudflare-deploy.yml"
   workflow_dispatch:
 
 permissions:
