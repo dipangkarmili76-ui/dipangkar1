@@ -74,6 +74,19 @@ Open the Worker URL and check:
 
 The GitHub CI tests exercise the Worker handler with mock D1 and mocked provider responses. They do not substitute for a live Cloudflare deployment, live provider verification, browser/device testing, independent security review or load testing.
 
+## Local checks
+
+From the `webapp` directory, run:
+
+```sh
+npm install
+npm run check
+npm test
+python3 migration-test.py
+```
+
+The Node suite checks the Worker handler and existing Node/Firebase server smoke test. The Python suite executes the D1 migration in SQLite and verifies schema constraints, cascade behavior, authentication throttling SQL and atomic daily quota reservation.
+
 ## Operational limitations
 
 - No email verification, password reset, account recovery, user data export or account deletion UI is included yet.
