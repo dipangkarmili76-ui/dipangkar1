@@ -6,7 +6,7 @@ This is the Cloudflare Workers + D1 deployment path for the existing DIPANGKAR w
 
 - Static DIPANGKAR website assets served by the Worker.
 - D1-backed owner login, optional customer registration, chat list, chat history and deletion.
-- Server-side OpenRouter, xAI Grok and Gemini API adapters. Provider keys are never sent to the browser.
+- Server-side Gemini, Groq, OpenRouter and NVIDIA API adapters, plus Cloudflare Workers AI through a native binding. Provider selection and provider configuration are hidden from the customer screen; keys never reach the browser.
 - PBKDF2-SHA-256 password hashes, random opaque sessions stored as SHA-256 digests, Secure/HttpOnly/SameSite cookies, same-origin mutation checks and security headers.
 - Bounded JSON request parsing (256 KiB), D1-backed per-IP/per-email authentication throttling, per-user daily chat quota, and automatic cleanup of expired sessions, old usage records and rate-limit counters.
 - Chat messages are committed together only after the provider returns a usable answer. A failed provider request refunds its daily quota reservation.
@@ -35,18 +35,16 @@ Do not paste secrets in chat, issues, source code, screenshots or commits. Do no
 
 Add any provider keys you want to use as **GitHub repository Actions secrets** under **Settings → Secrets and variables → Actions → New repository secret**:
 
-- `OPENROUTER_API_KEY`
 - `GEMINI_API_KEY`
-- `XAI_API_KEY` (optional; xAI Grok API is paid, not a free-tier key)
+- `GROQ_API_KEY`
+- `OPENROUTER_API_KEY`
+- `NVIDIA_API_KEY`
+
+Cloudflare Workers AI uses the Worker `AI` binding and does not require a separate provider API key. Optional model variables are `GEMINI_MODEL`, `GROQ_MODEL`, `OPENROUTER_MODEL`, `NVIDIA_MODEL` and `CLOUDFLARE_AI_MODEL`. Defaults are supplied for Gemini, Groq, OpenRouter and Cloudflare; NVIDIA needs a model ID.
 
 The manual Cloudflare deployment workflow uploads each configured provider key to Worker secrets. If you add or rotate a key later, run the deployment workflow again to sync it. Alternatively, you can set Worker secrets directly in **Cloudflare Dashboard → Workers & Pages → dipangkar-web → Settings → Variables and Secrets**. Never put provider keys in frontend files or commit them.
 
-Optionally set the matching model variables:
-- `OPENROUTER_MODEL`
-- `GROK_MODEL`
-- `GEMINI_MODEL`
-
-The frontend displays whether a provider is configured. Set an exact model ID supported by that provider. Without a provider secret and model ID, AI chat will not work.
+The customer screen never displays provider names, keys or configuration status. DIPANGKAR chooses a configured provider automatically, prioritizing Groq for coding requests and Gemini for general requests, then falling back to the other configured providers. If every configured provider fails, the user sees a generic temporary-unavailable message.
 
 ## Owner account and customer registration
 
@@ -68,7 +66,7 @@ To deploy later changes, merge the reviewed code into `main` and run the workflo
 
 Open the Worker URL and check:
 - `/api/health` returns HTTP 200 with `{"ok":true,"service":"DIPANGKAR"}`.
-- `/api/status` reports D1 configured and shows which providers are configured (never the secret values).
+- `/api/status` reports D1 configuration only; provider names and key status are not exposed.
 - Owner sign-in succeeds and `/api/auth/me` returns the owner account.
 - Create, open, delete chats and send a prompt through a configured provider.
 - Sign out and confirm that protected chat routes return HTTP 401.
