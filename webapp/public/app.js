@@ -1,5 +1,5 @@
 const $ = (s) => document.querySelector(s);
-const state = { user: null, mode: 'login', chats: [], active: null, busy: false, providers: [] };
+const state = { user: null, mode: 'login', chats: [], active: null, busy: false };
 function toast(message) { const node = $('#toast'); node.textContent = message; node.classList.add('show'); clearTimeout(toast.timer); toast.timer = setTimeout(() => node.classList.remove('show'), 2800); }
 async function api(url, options = {}) {
   const response = await fetch(url, { credentials: 'same-origin', ...options, headers: { ...(options.body ? { 'Content-Type': 'application/json' } : {}), ...(options.headers || {}) } });
@@ -25,7 +25,6 @@ async function boot() {
   $('#logout').addEventListener('click', logout);
   $('#new-chat').addEventListener('click', createChat);
   $('#chat-form').addEventListener('submit', sendMessage);
-  $('#provider').addEventListener('change', () => { const p = state.providers.find((item) => item.id === $('#provider').value); $('#model').value = p?.model || ''; });
   try { const result = await api('/api/auth/me'); if (result.user) { state.user = result.user; await showWorkspace(); } else await showAuth(); }
   catch { await showAuth(); }
 }
@@ -44,8 +43,6 @@ async function logout() {
 }
 async function showWorkspace() {
   $('#auth').classList.add('hidden'); $('#workspace').classList.remove('hidden'); $('#logout').classList.remove('hidden');
-  try { const status = await api('/api/status'); state.providers = status.providers || []; document.querySelectorAll('#provider option').forEach((option) => { const p = state.providers.find((x) => x.id === option.value); option.disabled = !p?.configured; }); const ready = state.providers.filter((p) => p.configured); if (ready.length && !ready.some((p) => p.id === $('#provider').value)) $('#provider').value = ready[0].id; const selected = state.providers.find((p) => p.id === $('#provider').value); $('#model').value = selected?.model || ''; }
-  catch {}
   await loadChats();
   if (!state.active) await createChat();
 }
@@ -88,13 +85,11 @@ async function sendMessage(event) {
   event.preventDefault(); if (state.busy) return;
   const input = $('#prompt'); const message = input.value.trim(); if (!message) return;
   if (!state.active) await createChat(); if (!state.active) return;
-  const provider = $('#provider').value; const model = $('#model').value.trim();
-  if (!model && !state.providers.find((p) => p.id === provider)?.model) { toast('Please enter the exact model ID from your AI provider.'); $('#model').focus(); return; }
   state.busy = true; $('#chat-form button').disabled = true; input.value = '';
   const temp = textNode('article', '', 'message user'); temp.append(textNode('div', 'YOU', 'message-label'), textNode('div', message, 'message-content')); $('#messages').append(temp); $('#messages').scrollTop = $('#messages').scrollHeight;
   const waiting = textNode('article', '', 'message assistant waiting'); waiting.append(textNode('div', 'DIPANGKAR', 'message-label'), textNode('div', 'Thinking…', 'message-content')); $('#messages').append(waiting); $('#messages').scrollTop = $('#messages').scrollHeight;
   try {
-    const result = await api('/api/chat', { method: 'POST', body: JSON.stringify({ chatId: state.active, provider, model, message }) });
+    const result = await api('/api/chat', { method: 'POST', body: JSON.stringify({ chatId: state.active, message }) });
     waiting.classList.remove('waiting'); waiting.lastChild.textContent = result.answer;
     $('#chat-title').textContent = message.slice(0, 46); await loadChats();
   } catch (e) { waiting.remove(); toast(e.message); await openChat(state.active); }
