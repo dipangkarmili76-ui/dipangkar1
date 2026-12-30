@@ -19,7 +19,7 @@ Cloudflare's Free plan has quotas and limits; it is not unlimited. AI provider r
 
 1. Create or sign in to a Cloudflare account and open **Workers & Pages → D1 SQL database**.
 2. Create a D1 database named `dipangkar-db` in the location closest to your users. Copy its database ID.
-3. Create a Cloudflare API token for the account with permission to edit Workers Scripts and D1. Keep the token private.
+3. Create an account-owned Cloudflare API token scoped to this account with **Workers Admin** and **D1 Edit** permissions. Workers Admin is required because the first deployment creates the Worker and configures its secrets; D1 Edit is required to apply remote migrations. Keep the token private and do not use a Global API Key.
 4. In GitHub, open **Settings → Secrets and variables → Actions** and add these repository secrets:
    - `CLOUDFLARE_API_TOKEN`: the scoped Cloudflare API token.
    - `CLOUDFLARE_ACCOUNT_ID`: your Cloudflare account ID.
