@@ -304,6 +304,7 @@ test("Cloudflare Workers AI uses the current supported default model", async () 
   assert.equal(payload.answer, "Hello from Cloudflare Workers AI.");
   assert.equal(calls.length, 1);
   assert.equal(calls[0].model, "@cf/google/gemma-4-26b-a4b-it");
+  assert.equal(calls[0].input.max_completion_tokens, 2048);
   assert.equal(db.batches.length, 1);
 });
 
