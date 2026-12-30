@@ -49,6 +49,16 @@ function constantTimeHexEqual(left, right) {
   return difference === 0;
 }
 
+function constantTimeStringEqual(left, right) {
+  if (typeof left !== "string" || typeof right !== "string") return false;
+  const length = Math.max(left.length, right.length);
+  let difference = left.length ^ right.length;
+  for (let index = 0; index < length; index += 1) {
+    difference |= (left.charCodeAt(index) || 0) ^ (right.charCodeAt(index) || 0);
+  }
+  return difference === 0;
+}
+
 async function verifyPassword(password, user) {
   const derived = await passwordHash(password, user.salt);
   return constantTimeHexEqual(derived.hash, user.password_hash);
@@ -287,8 +297,11 @@ async function handleApi(request, env, url) {
       await env.DB.prepare(
         "INSERT INTO users(id,name,email,role,salt,password_hash,created_at) VALUES(?,?,?,'user',?,?,unixepoch())"
       ).bind(id, name, email, passwordRecord.salt, passwordRecord.hash).run();
-    } catch {
-      return json({ error: "This email may already be registered." }, 409);
+    } catch (error) {
+      if (String(error?.message || "").toLowerCase().includes("unique")) {
+        return json({ error: "This email may already be registered." }, 409);
+      }
+      throw error;
     }
 
     const token = await createSession(id, env);
@@ -314,7 +327,7 @@ async function handleApi(request, env, url) {
       return json({ error: "Owner sign-in is not configured correctly. Contact the administrator." }, 503);
     }
 
-    if (email === adminEmail && adminPassword.length >= 16 && password === adminPassword) {
+    if (email === adminEmail && adminPassword.length >= 16 && constantTimeStringEqual(password, adminPassword)) {
       if (!user) {
         const passwordRecord = await passwordHash(adminPassword);
         await env.DB.prepare(
