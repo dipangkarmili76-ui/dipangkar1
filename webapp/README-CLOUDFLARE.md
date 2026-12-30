@@ -33,11 +33,13 @@ Do not paste secrets in chat, issues, source code, screenshots or commits. Do no
 
 ## AI provider configuration
 
-After the first deployment, open **Cloudflare Dashboard → Workers & Pages → dipangkar-web → Settings → Variables and Secrets** and add one or more provider API keys as Worker secrets:
+Add any provider keys you want to use as **GitHub repository Actions secrets** under **Settings → Secrets and variables → Actions → New repository secret**:
 
 - `OPENROUTER_API_KEY`
-- `XAI_API_KEY`
 - `GEMINI_API_KEY`
+- `XAI_API_KEY` (optional; xAI Grok API is paid, not a free-tier key)
+
+The manual Cloudflare deployment workflow uploads each configured provider key to Worker secrets. If you add or rotate a key later, run the deployment workflow again to sync it. Alternatively, you can set Worker secrets directly in **Cloudflare Dashboard → Workers & Pages → dipangkar-web → Settings → Variables and Secrets**. Never put provider keys in frontend files or commit them.
 
 Optionally set the matching model variables:
 - `OPENROUTER_MODEL`
