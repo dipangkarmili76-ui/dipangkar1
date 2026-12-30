@@ -40,7 +40,9 @@ Add any provider keys you want to use as **GitHub repository Actions secrets** u
 - `OPENROUTER_API_KEY`
 - `NVIDIA_API_KEY`
 
-Cloudflare Workers AI uses the Worker `AI` binding and does not require a separate provider API key. Optional model variables are `GEMINI_MODEL`, `GROQ_MODEL`, `OPENROUTER_MODEL`, `NVIDIA_MODEL` and `CLOUDFLARE_AI_MODEL`. Defaults are supplied for Gemini, Groq, OpenRouter and Cloudflare; NVIDIA needs a model ID.
+Cloudflare Workers AI uses the Worker `AI` binding and does not require a separate provider API key. Its default text model is `@cf/google/gemma-4-26b-a4b-it`. Optional model variables are `GEMINI_MODEL`, `GROQ_MODEL`, `OPENROUTER_MODEL`, `NVIDIA_MODEL` and `CLOUDFLARE_AI_MODEL`. Defaults are supplied for Gemini, Groq, OpenRouter and Cloudflare; NVIDIA needs a model ID.
+
+**Zero-budget limit:** Cloudflare Workers AI on the Workers Free plan includes 10,000 Neurons per day. On the Free plan, reaching limits can cause requests to fail; it does not silently upgrade the account. On the Paid plan, usage above the included daily allocation is billed. Keep the Cloudflare account on the Free plan unless paid usage is explicitly approved. External provider API keys can have their own separate quotas or charges.
 
 The manual Cloudflare deployment workflow uploads each configured provider key to Worker secrets. If you add or rotate a key later, run the deployment workflow again to sync it. Alternatively, you can set Worker secrets directly in **Cloudflare Dashboard → Workers & Pages → dipangkar-web → Settings → Variables and Secrets**. Never put provider keys in frontend files or commit them.
 
