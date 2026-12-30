@@ -88,3 +88,39 @@ jobs:
         env:
           ADMIN_EMAIL: ${{ secrets.DIPANGKAR_ADMIN_EMAIL }}
           ADMIN_PASSWORD: ${{ secrets.DIPANGKAR_ADMIN_PASSWORD }}
+
+      - name: Configure OpenRouter API key (optional)
+        if: env.OPENROUTER_API_KEY != ''
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: webapp
+          secrets: |
+            OPENROUTER_API_KEY
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+
+      - name: Configure Gemini API key (optional)
+        if: env.GEMINI_API_KEY != ''
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: webapp
+          secrets: |
+            GEMINI_API_KEY
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+
+      - name: Configure Grok API key (optional)
+        if: env.XAI_API_KEY != ''
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: webapp
+          secrets: |
+            XAI_API_KEY
+        env:
+          XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
