@@ -14,6 +14,13 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # Keep secret values scoped to the individual upload steps. These boolean
+    # flags let step-level conditions detect whether an optional secret exists.
+    env:
+      HAS_OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY != '' }}
+      HAS_GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY != '' }}
+      HAS_GROQ_API_KEY: ${{ secrets.GROQ_API_KEY != '' }}
+      HAS_NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY != '' }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v6
@@ -90,7 +97,7 @@ jobs:
           ADMIN_PASSWORD: ${{ secrets.DIPANGKAR_ADMIN_PASSWORD }}
 
       - name: Configure OpenRouter API key (optional)
-        if: env.OPENROUTER_API_KEY != ''
+        if: ${{ env.HAS_OPENROUTER_API_KEY == 'true' }}
         uses: cloudflare/wrangler-action@v4
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -102,7 +109,7 @@ jobs:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
 
       - name: Configure Gemini API key (optional)
-        if: env.GEMINI_API_KEY != ''
+        if: ${{ env.HAS_GEMINI_API_KEY == 'true' }}
         uses: cloudflare/wrangler-action@v4
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -114,7 +121,7 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
 
       - name: Configure Groq API key (optional)
-        if: env.GROQ_API_KEY != ''
+        if: ${{ env.HAS_GROQ_API_KEY == 'true' }}
         uses: cloudflare/wrangler-action@v4
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -126,7 +133,7 @@ jobs:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
 
       - name: Configure NVIDIA API key (optional)
-        if: env.NVIDIA_API_KEY != ''
+        if: ${{ env.HAS_NVIDIA_API_KEY == 'true' }}
         uses: cloudflare/wrangler-action@v4
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
