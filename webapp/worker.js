@@ -310,11 +310,11 @@ async function handleApi(request, env, url) {
     let user = await env.DB.prepare("SELECT * FROM users WHERE id=?").bind(id).first();
     const adminEmail = String(env.ADMIN_EMAIL || "").trim().toLowerCase();
     const adminPassword = String(env.ADMIN_PASSWORD || "");
-    if (email === adminEmail && (!adminPassword || adminPassword.length < 16)) {
+    if (email === adminEmail && !user && (!adminPassword || adminPassword.length < 16)) {
       return json({ error: "Owner sign-in is not configured correctly. Contact the administrator." }, 503);
     }
 
-    if (email === adminEmail && password === adminPassword) {
+    if (email === adminEmail && adminPassword.length >= 16 && password === adminPassword) {
       if (!user) {
         const passwordRecord = await passwordHash(adminPassword);
         await env.DB.prepare(
@@ -420,9 +420,15 @@ async function handleApi(request, env, url) {
       return json({ error: "Daily message allowance reached. Try again tomorrow." }, 429);
     }
 
-    const priorMessages = await env.DB.prepare(
-      "SELECT role,content FROM messages WHERE chat_id=? ORDER BY id DESC LIMIT 12"
-    ).bind(chatId).all();
+    let priorMessages;
+    try {
+      priorMessages = await env.DB.prepare(
+        "SELECT role,content FROM messages WHERE chat_id=? ORDER BY id DESC LIMIT 12"
+      ).bind(chatId).all();
+    } catch {
+      await refundDailyQuota(env, user.id, day).catch(() => {});
+      return json({ error: "Could not load chat history. Please try again." }, 500);
+    }
     const messages = [
       { role: "system", content: "You are DIPANGKAR, a helpful and careful AI assistant. Be accurate, clearly state uncertainty, and answer in the user's language." },
       ...(priorMessages.results || []).reverse(),
@@ -432,6 +438,12 @@ async function handleApi(request, env, url) {
     let answer;
     try {
       answer = await providerCall(provider, model, messages, env);
+    } catch {
+      await refundDailyQuota(env, user.id, day).catch(() => {});
+      return json({ error: "AI provider request failed. Check the provider key, model ID and available quota." }, 502);
+    }
+
+    try {
       await env.DB.batch([
         env.DB.prepare("INSERT INTO messages(chat_id,role,content,created_at) VALUES(?,?,?,unixepoch())")
           .bind(chatId, "user", message),
@@ -441,12 +453,9 @@ async function handleApi(request, env, url) {
           "UPDATE chats SET updated_at=unixepoch(),message_count=message_count+2,title=CASE WHEN message_count=0 AND title='New chat' THEN ? ELSE title END WHERE id=? AND user_id=?"
         ).bind(message.slice(0, 55), chatId, user.id)
       ]);
-    } catch (error) {
+    } catch {
       await refundDailyQuota(env, user.id, day).catch(() => {});
-      if (error instanceof Error && error.message) {
-        return json({ error: String(error.message).slice(0, 180) }, 502);
-      }
-      return json({ error: "AI provider request failed. Please try again." }, 502);
+      return json({ error: "The response was generated but could not be saved. Please retry." }, 500);
     }
 
     return json({ answer, provider, model });
