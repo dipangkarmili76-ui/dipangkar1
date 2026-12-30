@@ -287,3 +287,22 @@ test("D1 persistence failures return a generic error and refund quota", async ()
     globalThis.fetch = oldFetch;
   }
 });
+
+
+test("static website assets are served through the Worker with security headers", async () => {
+  const assets = {
+    async fetch(assetRequest) {
+      assert.equal(new URL(assetRequest.url).pathname, "/");
+      return new Response("<!doctype html><title>DIPANGKAR</title>", {
+        status: 200,
+        headers: { "content-type": "text/html; charset=utf-8" }
+      });
+    }
+  };
+  const response = await worker.fetch(request("/"), { ...envWithoutDb, ASSETS: assets });
+  assert.equal(response.status, 200);
+  assert.match(await response.text(), /DIPANGKAR/);
+  assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(response.headers.get("x-frame-options"), "DENY");
+  assert.match(response.headers.get("content-security-policy") || "", /frame-ancestors 'none'/);
+});
