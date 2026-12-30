@@ -1,7 +1,7 @@
 const encoder = new TextEncoder();
 const SESSION_SECONDS = 60 * 60 * 24 * 30;
 const json = (data, status = 200, headers = {}) => new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", ...headers } });
-const cookie = (token, maxAge = SESSION_SECONDS) => \`dipangkar_session=\${encodeURIComponent(token)}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=\${maxAge}\`;
+const cookie = (token, maxAge = SESSION_SECONDS) => `dipangkar_session=${encodeURIComponent(token)}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${maxAge}`;
 const randomToken = (n = 32) => { const b = crypto.getRandomValues(new Uint8Array(n)); return btoa(String.fromCharCode(...b)).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", ""); };
 const hex = (bytes) => [...new Uint8Array(bytes)].map((x) => x.toString(16).padStart(2, "0")).join("");
 const digest = async (value) => hex(await crypto.subtle.digest("SHA-256", encoder.encode(value)));
@@ -55,16 +55,16 @@ async function providerCall(provider, model, messages, env) {
   if (provider === "gemini") {
     const contents = messages.filter((m) => m.role !== "system").map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] }));
     const system = messages.find((m) => m.role === "system")?.content || "";
-    const url = \`https://generativelanguage.googleapis.com/v1beta/models/\${encodeURIComponent(model)}:generateContent?key=\${encodeURIComponent(env.GEMINI_API_KEY)}\`;
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(env.GEMINI_API_KEY)}`;
     response = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents, generationConfig: { maxOutputTokens: 2048 } }), signal: AbortSignal.timeout(90000) });
   } else {
     const grok = provider === "grok";
     const key = grok ? env.XAI_API_KEY : env.OPENROUTER_API_KEY;
     const endpoint = grok ? "https://api.x.ai/v1/chat/completions" : "https://openrouter.ai/api/v1/chat/completions";
-    response = await fetch(endpoint, { method: "POST", headers: { "content-type": "application/json", authorization: \`Bearer \${key}\`, ...(grok ? {} : { "HTTP-Referer": env.APP_ORIGIN || "https://localhost", "X-Title": "DIPANGKAR" }) }, body: JSON.stringify({ model, messages, max_tokens: 2048 }), signal: AbortSignal.timeout(90000) });
+    response = await fetch(endpoint, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${key}`, ...(grok ? {} : { "HTTP-Referer": env.APP_ORIGIN || "https://localhost", "X-Title": "DIPANGKAR" }) }, body: JSON.stringify({ model, messages, max_tokens: 2048 }), signal: AbortSignal.timeout(90000) });
   }
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(String(data?.error?.message || \`Provider request failed (\${response.status}).\`).slice(0, 220));
+  if (!response.ok) throw new Error(String(data?.error?.message || `Provider request failed (${response.status}).`).slice(0, 220));
   const answer = provider === "gemini" ? data?.candidates?.[0]?.content?.parts?.map((p) => p.text || "").join("") : data?.choices?.[0]?.message?.content;
   if (typeof answer !== "string" || !answer.trim()) throw new Error("Provider returned an empty response.");
   return answer.slice(0, 60000);
