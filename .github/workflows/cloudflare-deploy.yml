@@ -16,6 +16,23 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: webapp/package.json
+      - name: Install webapp dependencies
+        working-directory: webapp
+        run: npm install --no-audit --no-fund
+      - name: Run webapp syntax and behavior tests
+        working-directory: webapp
+        run: npm run check && npm test
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Validate D1 schema and Wrangler configuration
+        working-directory: webapp
+        run: python migration-test.py
       - name: Check required deployment settings
         working-directory: webapp
         env:
