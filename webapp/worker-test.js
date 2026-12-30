@@ -68,6 +68,44 @@ function ownerRequest(path, body) {
   });
 }
 
+function ownerAuthDb() {
+  const calls = [];
+  const user = {
+    id: "owner-id",
+    name: "DIPANGKAR Owner",
+    email: "owner@example.test",
+    role: "admin",
+    salt: "old-salt",
+    password_hash: "old-password-hash"
+  };
+  return {
+    calls,
+    prepare(sql) {
+      let values = [];
+      const statement = {
+        bind(...args) { values = args; return statement; },
+        async first() {
+          calls.push({ method: "first", sql, values });
+          if (sql.includes("INSERT INTO auth_limits")) return { hits: 1 };
+          if (sql.includes("SELECT * FROM users WHERE id=?")) return { ...user };
+          return null;
+        },
+        async run() {
+          calls.push({ method: "run", sql, values });
+          if (sql.includes("UPDATE users SET role='admin'")) {
+            user.role = "admin";
+            user.salt = values[0];
+            user.password_hash = values[1];
+          }
+          return { success: true };
+        },
+        async all() { return { results: [] }; }
+      };
+      return statement;
+    }
+  };
+}
+
 test("health endpoint returns DIPANGKAR status and hardened security headers", async () => {
   const response = await worker.fetch(request("/api/health"), envWithoutDb);
   assert.equal(response.status, 200);
@@ -271,6 +309,31 @@ test("daily quota exhaustion blocks provider calls", async () => {
   }
 });
 
+
+test("owner login rejects a rotated-out password and refreshes the stored hash", async () => {
+  const db = ownerAuthDb();
+  const env = {
+    APP_ORIGIN: origin,
+    ADMIN_EMAIL: "owner@example.test",
+    ADMIN_PASSWORD: "current-owner-password-123",
+    DB: db
+  };
+  const oldPasswordResponse = await worker.fetch(ownerRequest("/api/auth/login", {
+    email: "owner@example.test",
+    password: "previous-owner-password"
+  }), env);
+  assert.equal(oldPasswordResponse.status, 401);
+  assert.equal(db.calls.some((call) => call.sql.includes("INSERT INTO sessions")), false);
+
+  const currentPasswordResponse = await worker.fetch(ownerRequest("/api/auth/login", {
+    email: "owner@example.test",
+    password: "current-owner-password-123"
+  }), env);
+  assert.equal(currentPasswordResponse.status, 200);
+  assert.equal((await currentPasswordResponse.json()).user.role, "admin");
+  assert.equal(db.calls.some((call) => call.sql.includes("UPDATE users SET role='admin'")), true);
+  assert.equal(db.calls.some((call) => call.sql.includes("INSERT INTO sessions")), true);
+});
 
 test("owner email is reserved and cannot be registered as a customer", async () => {
   const response = await worker.fetch(ownerRequest("/api/auth/register", {
