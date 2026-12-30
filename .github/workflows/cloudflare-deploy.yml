@@ -1,65 +1,14 @@
-name: DIPANGKAR Cloudflare Deploy
+name: DIPANGKAR Cloudflare Deploy (staged)
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - "webapp/**"
-      - ".github/workflows/cloudflare-deploy.yml"
 
 permissions:
   contents: read
 
-concurrency:
-  group: dipangkar-cloudflare-production
-  cancel-in-progress: false
-
 jobs:
-  deploy:
-    if: ${{ secrets.CLOUDFLARE_API_TOKEN != '' && secrets.CLOUDFLARE_ACCOUNT_ID != '' && secrets.DIPANGKAR_ADMIN_EMAIL != '' && secrets.DIPANGKAR_ADMIN_PASSWORD != '' && vars.CLOUDFLARE_D1_DATABASE_ID != '' }}
+  staged:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
-      - name: Validate and set D1 database ID
-        working-directory: webapp
-        env:
-          D1_DATABASE_ID: ${{ vars.CLOUDFLARE_D1_DATABASE_ID }}
-        run: |
-          set -euo pipefail
-          if [[ ! "$D1_DATABASE_ID" =~ ^[0-9a-fA-F-]{36}$ ]]; then
-            echo "::error::CLOUDFLARE_D1_DATABASE_ID must be the 36-character ID copied from Cloudflare D1."
-            exit 1
-          fi
-          sed -i "s/REPLACE_WITH_D1_DATABASE_ID/$D1_DATABASE_ID/" wrangler.toml
-          if grep -q "REPLACE_WITH_D1_DATABASE_ID" wrangler.toml; then
-            echo "::error::D1 database ID placeholder was not replaced."
-            exit 1
-          fi
-      - name: Apply D1 migrations
-        uses: cloudflare/wrangler-action@v4
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          workingDirectory: webapp
-          command: d1 migrations apply dipangkar-db --remote
-      - name: Deploy Worker
-        uses: cloudflare/wrangler-action@v4
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          workingDirectory: webapp
-          command: deploy
-      - name: Configure owner bootstrap secrets
-        uses: cloudflare/wrangler-action@v4
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          workingDirectory: webapp
-          secrets: |
-            ADMIN_EMAIL
-            ADMIN_PASSWORD
-        env:
-          ADMIN_EMAIL: ${{ secrets.DIPANGKAR_ADMIN_EMAIL }}
-          ADMIN_PASSWORD: ${{ secrets.DIPANGKAR_ADMIN_PASSWORD }}
+      - name: Deployment is staged in PR #8
+        run: echo "Merge the reviewed Cloudflare deployment changes from PR #8 before deploying."
