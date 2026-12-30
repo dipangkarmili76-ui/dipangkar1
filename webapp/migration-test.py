@@ -1,9 +1,11 @@
 import sqlite3
 import unittest
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 MIGRATION = ROOT / "migrations" / "0001_initial.sql"
+WRANGLER_CONFIG = ROOT / "wrangler.toml"
 
 
 class D1SchemaTests(unittest.TestCase):
@@ -110,6 +112,22 @@ class D1SchemaTests(unittest.TestCase):
                 "INSERT INTO messages(chat_id,role,content,created_at) "
                 "VALUES('chat-1','system','not allowed',unixepoch())"
             )
+
+
+class WranglerConfigTests(unittest.TestCase):
+    def test_worker_config_has_asset_and_d1_bindings_and_cleanup_cron(self):
+        config = tomllib.loads(WRANGLER_CONFIG.read_text(encoding="utf-8"))
+        self.assertEqual(config["name"], "dipangkar-web")
+        self.assertEqual(config["main"], "worker.js")
+        self.assertTrue((ROOT / config["assets"]["directory"]).is_dir())
+        self.assertEqual(config["assets"]["binding"], "ASSETS")
+        self.assertEqual(config["d1_databases"][0]["binding"], "DB")
+        self.assertEqual(config["d1_databases"][0]["database_name"], "dipangkar-db")
+        self.assertEqual(config["d1_databases"][0]["database_id"], "REPLACE_WITH_D1_DATABASE_ID")
+        self.assertEqual(config["d1_databases"][0]["migrations_dir"], "migrations")
+        self.assertIn("17 * * * *", config["triggers"]["crons"])
+        self.assertEqual(config["vars"]["ALLOW_REGISTRATION"], "false")
+        self.assertEqual(config["vars"]["MAX_DAILY_MESSAGES_PER_USER"], "20")
 
 
 if __name__ == "__main__":
