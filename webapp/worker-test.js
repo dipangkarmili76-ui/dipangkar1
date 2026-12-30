@@ -78,14 +78,22 @@ test("health endpoint returns DIPANGKAR status and hardened security headers", a
   assert.match(response.headers.get("strict-transport-security") || "", /max-age=31536000/);
 });
 
-test("status reports provider readiness without exposing provider secrets", async () => {
-  const env = { ...envWithoutDb, OPENROUTER_API_KEY: "never-return-this", GEMINI_API_KEY: "also-secret" };
+test("status keeps provider configuration completely hidden from the customer", async () => {
+  const env = {
+    ...envWithoutDb,
+    OPENROUTER_API_KEY: "never-return-this",
+    GEMINI_API_KEY: "also-secret",
+    GROQ_API_KEY: "groq-secret",
+    NVIDIA_API_KEY: "nvidia-secret"
+  };
   const response = await worker.fetch(request("/api/status"), env);
   const payload = await response.json();
   assert.equal(response.status, 200);
-  assert.equal(payload.providers.find((provider) => provider.id === "openrouter").configured, true);
-  assert.equal(JSON.stringify(payload).includes("never-return-this"), false);
-  assert.equal(JSON.stringify(payload).includes("also-secret"), false);
+  assert.equal(payload.app, "DIPANGKAR");
+  assert.equal("providers" in payload, false);
+  for (const secret of ["never-return-this", "also-secret", "groq-secret", "nvidia-secret"]) {
+    assert.equal(JSON.stringify(payload).includes(secret), false);
+  }
 });
 
 test("cross-origin mutation requests are rejected", async () => {
@@ -198,6 +206,40 @@ test("successful provider calls save user and assistant messages together", asyn
     assert.equal((await response.json()).answer, "Hello from DIPANGKAR.");
     assert.equal(db.batches.length, 1);
     assert.equal(db.batches[0].length, 3);
+  } finally {
+    globalThis.fetch = oldFetch;
+  }
+});
+
+test("automatic routing falls back from a failed coding provider without exposing provider details", async () => {
+  const db = mockDb();
+  const oldFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url) => {
+    calls.push(String(url));
+    if (String(url).includes("groq.com")) return new Response("{}", { status: 429 });
+    return new Response(JSON.stringify({
+      candidates: [{ content: { parts: [{ text: "Gemini fallback answer." }] } }]
+    }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const response = await worker.fetch(ownerRequest("/api/chat", {
+      chatId: "chat-1",
+      message: "Please debug this Python function."
+    }), {
+      APP_ORIGIN: origin,
+      GROQ_API_KEY: "groq-test-key",
+      GEMINI_API_KEY: "gemini-test-key",
+      DB: db
+    });
+    const payload = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(payload.answer, "Gemini fallback answer.");
+    assert.equal("provider" in payload, false);
+    assert.equal("model" in payload, false);
+    assert.equal(calls.length, 2);
+    assert.match(calls[0], /groq\.com/);
+    assert.match(calls[1], /generativelanguage\.googleapis\.com/);
   } finally {
     globalThis.fetch = oldFetch;
   }
