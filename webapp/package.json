@@ -9,8 +9,8 @@
   },
   "scripts": {
     "start": "node server.js",
-    "check": "node --check server.js && node --check worker.js && node --check public/app.js && node --check smoke-test.js",
-    "test": "node --test smoke-test.js"
+    "check": "node --check server.js && node --check worker.js && node --check worker-test.js && node --check public/app.js && node --check smoke-test.js",
+    "test": "node --test smoke-test.js worker-test.js"
   },
   "dependencies": {
     "firebase-admin": "^14.7.0"
