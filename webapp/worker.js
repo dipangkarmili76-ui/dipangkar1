@@ -180,7 +180,7 @@ function providerModel(provider, env) {
     gemini: env.GEMINI_MODEL || "gemini-2.5-flash",
     groq: env.GROQ_MODEL || "llama-3.3-70b-versatile",
     openrouter: env.OPENROUTER_MODEL || "openrouter/free",
-    cloudflare: env.CLOUDFLARE_AI_MODEL || "@cf/meta/llama-3.1-8b-instruct",
+    cloudflare: env.CLOUDFLARE_AI_MODEL || "@cf/google/gemma-4-26b-a4b-it",
     nvidia: env.NVIDIA_MODEL || ""
   };
   return models[provider];
