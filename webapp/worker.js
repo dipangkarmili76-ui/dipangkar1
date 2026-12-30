@@ -384,23 +384,33 @@ async function handleApi(request, env, url) {
     let user = await env.DB.prepare("SELECT * FROM users WHERE id=?").bind(id).first();
     const adminEmail = String(env.ADMIN_EMAIL || "").trim().toLowerCase();
     const adminPassword = String(env.ADMIN_PASSWORD || "");
-    if (email === adminEmail && !user && (!adminPassword || adminPassword.length < 16)) {
-      return json({ error: "Owner sign-in is not configured correctly. Contact the administrator." }, 503);
-    }
+    if (email === adminEmail) {
+      if (adminPassword.length < 16) {
+        return json({ error: "Owner sign-in is not configured correctly. Contact the administrator." }, 503);
+      }
+      if (!constantTimeStringEqual(password, adminPassword)) {
+        return json({ error: "Email or password is incorrect." }, 401);
+      }
 
-    if (email === adminEmail && adminPassword.length >= 16 && constantTimeStringEqual(password, adminPassword)) {
-      if (!user) {
+      // The configured owner secret is authoritative. Refresh the stored hash
+      // when the secret rotates, and never fall back to an older database password.
+      if (!user || user.role !== "admin" || !(await verifyPassword(adminPassword, user))) {
         const passwordRecord = await passwordHash(adminPassword);
-        await env.DB.prepare(
-          "INSERT OR IGNORE INTO users(id,name,email,role,salt,password_hash,created_at) VALUES(?,?,?,'admin',?,?,unixepoch())"
-        ).bind(id, "DIPANGKAR Owner", email, passwordRecord.salt, passwordRecord.hash).run();
-        user = await env.DB.prepare("SELECT * FROM users WHERE id=?").bind(id).first();
-      } else if (user.role !== "admin") {
-        const passwordRecord = await passwordHash(adminPassword);
-        await env.DB.prepare("UPDATE users SET role='admin',salt=?,password_hash=? WHERE id=?")
-          .bind(passwordRecord.salt, passwordRecord.hash, id).run();
+        if (!user) {
+          await env.DB.prepare(
+            "INSERT OR IGNORE INTO users(id,name,email,role,salt,password_hash,created_at) VALUES(?,?,?,'admin',?,?,unixepoch())"
+          ).bind(id, "DIPANGKAR Owner", email, passwordRecord.salt, passwordRecord.hash).run();
+        } else {
+          await env.DB.prepare("UPDATE users SET role='admin',salt=?,password_hash=? WHERE id=?")
+            .bind(passwordRecord.salt, passwordRecord.hash, id).run();
+        }
         user = await env.DB.prepare("SELECT * FROM users WHERE id=?").bind(id).first();
       }
+      if (!user || user.role !== "admin") {
+        return json({ error: "Owner sign-in could not be initialized. Contact the administrator." }, 503);
+      }
+      const token = await createSession(user.id, env);
+      return json({ user: safeUser(user) }, 200, { "set-cookie": cookie(token) });
     }
 
     if (!user || !(await verifyPassword(password, user))) {
