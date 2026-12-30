@@ -27,7 +27,7 @@ Cloudflare's Free plan has quotas and limits; it is not unlimited. AI provider r
    - `DIPANGKAR_ADMIN_PASSWORD`: a unique password of at least 16 characters.
 5. Add this repository Actions variable:
    - `CLOUDFLARE_D1_DATABASE_ID`: the D1 database ID copied in step 2.
-6. Open **Actions → DIPANGKAR Cloudflare Deploy → Run workflow**. The workflow applies D1 migrations and deploys the Worker. It also configures the owner email/password as Worker secrets.
+6. Open **Actions → DIPANGKAR Cloudflare Release → Run workflow**. In the workflow branch selector, choose `main` (the release workflow is intentionally stored on the default branch), then choose `dipangkar-free-cloudflare` as `release_ref`. It reruns webapp tests, validates required settings, applies remote D1 migrations, deploys the Worker and website assets, and configures owner plus any optional AI keys. Do not select `main` for deployment until PR #8 has been reviewed, merged, and the candidate has passed live verification.
 
 Do not paste secrets in chat, issues, source code, screenshots or commits. Do not use a personal Cloudflare Global API Key; use a scoped API token.
 
