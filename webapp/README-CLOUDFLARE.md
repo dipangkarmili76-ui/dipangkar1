@@ -51,7 +51,8 @@ The Cloudflare dashboard can also connect this repository and deploy the Worker.
 - Login, logout, owner bootstrap on first login, and optional signup.
 - Per-user chats and message history stored in D1.
 - Server-side OpenRouter, xAI Grok and Gemini API adapters.
-- Password hashing with PBKDF2-SHA-256, random session tokens stored only as SHA-256 digests, HttpOnly/Secure/SameSite cookies, same-origin mutation checks, and request size checks.
+- Password hashing with PBKDF2-SHA-256, random session tokens stored only as SHA-256 digests, HttpOnly/Secure/SameSite cookies, same-origin mutation checks, streamed request-size enforcement, and an atomic per-user daily quota reservation.
+- Gemini API authentication uses the `x-goog-api-key` request header rather than placing the key in the URL.
 
 ## Important limitations
 
@@ -67,6 +68,7 @@ The Cloudflare dashboard can also connect this repository and deploy the Worker.
 
 \`\`\`sh
 node --check worker.js
+node --test worker-test.js
 \`\`\`
 
 A successful syntax check does not prove that the Worker is deployed or that D1/provider integrations work live.
