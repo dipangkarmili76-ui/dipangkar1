@@ -1,0 +1,19 @@
+name = "dipangkar-web"
+main = "worker.js"
+compatibility_date = "2026-12-30"
+workers_dev = true
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "dipangkar-db"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+migrations_dir = "migrations"
+
+[vars]
+ALLOW_REGISTRATION = "false"
+MAX_DAILY_MESSAGES_PER_USER = "20"
