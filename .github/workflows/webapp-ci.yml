@@ -35,3 +35,9 @@ jobs:
       - name: Smoke tests
         working-directory: webapp
         run: npm test
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: D1 migration, foreign-key and quota tests
+        working-directory: webapp
+        run: python migration-test.py
