@@ -17,3 +17,6 @@ migrations_dir = "migrations"
 [vars]
 ALLOW_REGISTRATION = "false"
 MAX_DAILY_MESSAGES_PER_USER = "20"
+
+[triggers]
+crons = ["17 * * * *"]
