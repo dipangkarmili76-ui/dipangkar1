@@ -60,8 +60,16 @@ jobs:
             echo "::error::CLOUDFLARE_D1_DATABASE_ID must be a valid UUID copied from Cloudflare D1."
             exit 1
           fi
-          if (( ${#OWNER_PASSWORD} < 16 )); then
-            echo "::error::DIPANGKAR_ADMIN_PASSWORD must be at least 16 characters."
+          if [[ ! "$ACCOUNT_ID" =~ ^[0-9a-fA-F]{32}$ ]]; then
+            echo "::error::CLOUDFLARE_ACCOUNT_ID must be a 32-character hexadecimal Cloudflare account ID."
+            exit 1
+          fi
+          if [[ ! "$OWNER_EMAIL" =~ ^[^[:space:]@]+@[^[:space:]@]+\\.[^[:space:]@]+$ ]] || (( ${#OWNER_EMAIL} > 254 )); then
+            echo "::error::DIPANGKAR_ADMIN_EMAIL must be a valid email address of at most 254 characters."
+            exit 1
+          fi
+          if (( ${#OWNER_PASSWORD} < 16 || ${#OWNER_PASSWORD} > 200 )); then
+            echo "::error::DIPANGKAR_ADMIN_PASSWORD must be between 16 and 200 characters."
             exit 1
           fi
           sed -i "s/REPLACE_WITH_D1_DATABASE_ID/$D1_DATABASE_ID/" wrangler.toml
