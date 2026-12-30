@@ -160,10 +160,39 @@ const safeUser = (user) => ({
 
 function providerInfo(env) {
   return [
-    { id: "openrouter", name: "OpenRouter", configured: Boolean(env.OPENROUTER_API_KEY), model: env.OPENROUTER_MODEL || "" },
-    { id: "grok", name: "Grok (xAI)", configured: Boolean(env.XAI_API_KEY), model: env.GROK_MODEL || "" },
-    { id: "gemini", name: "Gemini", configured: Boolean(env.GEMINI_API_KEY), model: env.GEMINI_MODEL || "" }
+    { id: "gemini", configured: Boolean(env.GEMINI_API_KEY) },
+    { id: "groq", configured: Boolean(env.GROQ_API_KEY) },
+    { id: "openrouter", configured: Boolean(env.OPENROUTER_API_KEY) },
+    { id: "cloudflare", configured: Boolean(env.AI) },
+    { id: "nvidia", configured: Boolean(env.NVIDIA_API_KEY) }
   ];
+}
+
+function providerOrder(message) {
+  const coding = /\b(code|coding|program|programming|debug|bug|compile|typescript|javascript|python|java|kotlin|rust|golang|sql|html|css|react|android|api|function|class|algorithm|stack trace)\b/i.test(message);
+  return coding
+    ? ["groq", "gemini", "openrouter", "cloudflare", "nvidia"]
+    : ["gemini", "groq", "openrouter", "cloudflare", "nvidia"];
+}
+
+function providerModel(provider, env) {
+  const models = {
+    gemini: env.GEMINI_MODEL || "gemini-2.5-flash",
+    groq: env.GROQ_MODEL || "llama-3.3-70b-versatile",
+    openrouter: env.OPENROUTER_MODEL || "openrouter/free",
+    cloudflare: env.CLOUDFLARE_AI_MODEL || "@cf/meta/llama-3.1-8b-instruct",
+    nvidia: env.NVIDIA_MODEL || ""
+  };
+  return models[provider];
+}
+
+function providerConfigured(provider, env) {
+  if (provider === "cloudflare") return Boolean(env.AI);
+  if (provider === "gemini") return Boolean(env.GEMINI_API_KEY);
+  if (provider === "groq") return Boolean(env.GROQ_API_KEY);
+  if (provider === "openrouter") return Boolean(env.OPENROUTER_API_KEY);
+  if (provider === "nvidia") return Boolean(env.NVIDIA_API_KEY);
+  return false;
 }
 
 async function allowWindow(env, scope, maximum) {
@@ -185,7 +214,15 @@ async function allowAuthentication(request, env, action, email) {
 }
 
 async function providerCall(provider, model, messages, env) {
-  let response;
+  if (provider === "cloudflare") {
+    if (!env.AI) throw new Error("Cloudflare AI binding is unavailable.");
+    const result = await env.AI.run(model, { messages, max_tokens: 2048 });
+    const answer = typeof result === "string" ? result :
+      result?.response || result?.output_text || result?.choices?.[0]?.message?.content;
+    if (typeof answer !== "string" || !answer.trim()) throw new Error("Cloudflare AI returned an empty response.");
+    return answer.slice(0, 60000);
+  }
+
   if (provider === "gemini") {
     const contents = messages.filter((message) => message.role !== "system").map((message) => ({
       role: message.role === "assistant" ? "model" : "user",
@@ -194,7 +231,7 @@ async function providerCall(provider, model, messages, env) {
     const system = messages.find((message) => message.role === "system")?.content || "";
     const endpoint = "https://generativelanguage.googleapis.com/v1beta/models/" +
       encodeURIComponent(model) + ":generateContent";
-    response = await fetch(endpoint, {
+    const response = await fetch(endpoint, {
       method: "POST",
       headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY },
       body: JSON.stringify({
@@ -204,31 +241,56 @@ async function providerCall(provider, model, messages, env) {
       }),
       signal: AbortSignal.timeout(90000)
     });
-  } else {
-    const grok = provider === "grok";
-    const key = grok ? env.XAI_API_KEY : env.OPENROUTER_API_KEY;
-    const endpoint = grok ? "https://api.x.ai/v1/chat/completions" : "https://openrouter.ai/api/v1/chat/completions";
-    response = await fetch(endpoint, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        authorization: "Bearer " + key,
-        ...(grok ? {} : { "HTTP-Referer": env.APP_ORIGIN || "https://localhost", "X-Title": "DIPANGKAR" })
-      },
-      body: JSON.stringify({ model, messages, max_tokens: 2048 }),
-      signal: AbortSignal.timeout(90000)
-    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error("Gemini request failed (" + response.status + ").");
+    const answer = data?.candidates?.[0]?.content?.parts?.map((part) => part.text || "").join("");
+    if (typeof answer !== "string" || !answer.trim()) throw new Error("Gemini returned an empty response.");
+    return answer.slice(0, 60000);
   }
 
+  const configs = {
+    groq: { key: env.GROQ_API_KEY, endpoint: "https://api.groq.com/openai/v1/chat/completions" },
+    openrouter: { key: env.OPENROUTER_API_KEY, endpoint: "https://openrouter.ai/api/v1/chat/completions" },
+    nvidia: { key: env.NVIDIA_API_KEY, endpoint: "https://integrate.api.nvidia.com/v1/chat/completions" }
+  };
+  const config = configs[provider];
+  if (!config?.key) throw new Error("Provider is not configured.");
+  const response = await fetch(config.endpoint, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      authorization: "Bearer " + config.key,
+      ...(provider === "openrouter" ? {
+        "HTTP-Referer": env.APP_ORIGIN || "https://localhost",
+        "X-Title": "DIPANGKAR"
+      } : {})
+    },
+    body: JSON.stringify({ model, messages, max_tokens: 2048 }),
+    signal: AbortSignal.timeout(90000)
+  });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    throw new Error(String(data?.error?.message || "AI provider request failed (" + response.status + ").").slice(0, 180));
-  }
-  const answer = provider === "gemini"
-    ? data?.candidates?.[0]?.content?.parts?.map((part) => part.text || "").join("")
-    : data?.choices?.[0]?.message?.content;
-  if (typeof answer !== "string" || !answer.trim()) throw new Error("Provider returned an empty response.");
+  if (!response.ok) throw new Error(provider + " request failed (" + response.status + ").");
+  const answer = data?.choices?.[0]?.message?.content;
+  if (typeof answer !== "string" || !answer.trim()) throw new Error(provider + " returned an empty response.");
   return answer.slice(0, 60000);
+}
+
+async function automaticProviderCall(message, messages, env) {
+  const order = providerOrder(message);
+  const attempted = [];
+  for (const provider of order) {
+    if (!providerConfigured(provider, env)) continue;
+    const model = providerModel(provider, env);
+    if (!model) continue;
+    attempted.push(provider);
+    try {
+      const answer = await providerCall(provider, model, messages, env);
+      return { answer, provider, model };
+    } catch {
+      // A failed provider is skipped; the next configured provider is tried.
+    }
+  }
+  throw new Error("All configured AI providers are unavailable. Configure a valid provider key and model.");
 }
 
 async function reserveDailyQuota(env, userId, day, limit) {
@@ -258,7 +320,6 @@ async function handleApi(request, env, url) {
   if (route === "/api/status" && method === "GET") {
     return json({
       app: "DIPANGKAR",
-      providers: providerInfo(env),
       database: "d1",
       databaseConfigured: Boolean(env.DB),
       registrationOpen: env.ALLOW_REGISTRATION === "true"
@@ -401,22 +462,10 @@ async function handleApi(request, env, url) {
 
   if (route === "/api/chat" && method === "POST") {
     const body = await readBody(request);
-    const provider = String(body.provider || "openrouter");
     const message = String(body.message || "").trim();
     const chatId = String(body.chatId || "");
-    if (!["openrouter", "grok", "gemini"].includes(provider)) {
-      return json({ error: "Select a supported AI provider." }, 400);
-    }
-
-    const key = provider === "grok" ? env.XAI_API_KEY :
-      provider === "gemini" ? env.GEMINI_API_KEY : env.OPENROUTER_API_KEY;
-    if (!key) return json({ error: provider + " API key is not configured on the server." }, 400);
-
-    const configuredModel = provider === "grok" ? env.GROK_MODEL :
-      provider === "gemini" ? env.GEMINI_MODEL : env.OPENROUTER_MODEL;
-    const model = String(body.model || configuredModel || "").trim().slice(0, 160);
-    if (!model || !message || message.length > 12000) {
-      return json({ error: "Enter a model ID and a message under 12,000 characters." }, 400);
+    if (!message || message.length > 12000) {
+      return json({ error: "Enter a message under 12,000 characters." }, 400);
     }
 
     const chat = await env.DB.prepare(
@@ -448,13 +497,16 @@ async function handleApi(request, env, url) {
       { role: "user", content: message }
     ];
 
-    let answer;
+    let generated;
     try {
-      answer = await providerCall(provider, model, messages, env);
+      generated = await automaticProviderCall(message, messages, env);
     } catch {
       await refundDailyQuota(env, user.id, day).catch(() => {});
-      return json({ error: "AI provider request failed. Check the provider key, model ID and available quota." }, 502);
+      return json({ error: "DIPANGKAR is temporarily unable to answer. Please try again shortly." }, 502);
     }
+    const answer = generated.answer;
+    const provider = generated.provider;
+    const model = generated.model;
 
     try {
       await env.DB.batch([
@@ -471,7 +523,7 @@ async function handleApi(request, env, url) {
       return json({ error: "The response was generated but could not be saved. Please retry." }, 500);
     }
 
-    return json({ answer, provider, model });
+    return json({ answer });
   }
 
   return json({ error: "API route not found." }, 404);
