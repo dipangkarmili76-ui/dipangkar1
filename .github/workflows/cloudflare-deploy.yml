@@ -1,0 +1,73 @@
+name: DIPANGKAR Cloudflare Deploy
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dipangkar-cloudflare-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check required deployment settings
+        working-directory: webapp
+        env:
+          API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          D1_DATABASE_ID: ${{ vars.CLOUDFLARE_D1_DATABASE_ID }}
+          OWNER_EMAIL: ${{ secrets.DIPANGKAR_ADMIN_EMAIL }}
+          OWNER_PASSWORD: ${{ secrets.DIPANGKAR_ADMIN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for name in API_TOKEN ACCOUNT_ID D1_DATABASE_ID OWNER_EMAIL OWNER_PASSWORD; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Missing required GitHub Actions secret/variable: $name"
+              exit 1
+            fi
+          done
+          if [[ ! "$D1_DATABASE_ID" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]; then
+            echo "::error::CLOUDFLARE_D1_DATABASE_ID must be a valid UUID copied from Cloudflare D1."
+            exit 1
+          fi
+          if (( ${#OWNER_PASSWORD} < 16 )); then
+            echo "::error::DIPANGKAR_ADMIN_PASSWORD must be at least 16 characters."
+            exit 1
+          fi
+          sed -i "s/REPLACE_WITH_D1_DATABASE_ID/$D1_DATABASE_ID/" wrangler.toml
+          if grep -q "REPLACE_WITH_D1_DATABASE_ID" wrangler.toml; then
+            echo "::error::D1 database ID placeholder was not replaced."
+            exit 1
+          fi
+      - name: Apply D1 migrations
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: webapp
+          command: d1 migrations apply dipangkar-db --remote
+      - name: Deploy Worker and static website
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: webapp
+          command: deploy
+      - name: Configure owner bootstrap secrets
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: webapp
+          secrets: |
+            ADMIN_EMAIL
+            ADMIN_PASSWORD
+        env:
+          ADMIN_EMAIL: ${{ secrets.DIPANGKAR_ADMIN_EMAIL }}
+          ADMIN_PASSWORD: ${{ secrets.DIPANGKAR_ADMIN_PASSWORD }}
