@@ -20,10 +20,50 @@ function parseCookies(header = "") {
   return result;
 }
 async function body(request) {
-  const length = Number(request.headers.get("content-length") || 0);
-  if (length > 262144) throw new Error("Request too large.");
-  const value = await request.json().catch(() => null);
-  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid JSON.");
+  const declaredLength = Number(request.headers.get("content-length") || 0);
+  if (declaredLength > 262144) {
+    const error = new Error("Request too large.");
+    error.status = 413;
+    throw error;
+  }
+  if (!request.body) {
+    const error = new Error("Invalid JSON.");
+    error.status = 400;
+    throw error;
+  }
+  const reader = request.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > 262144) {
+        await reader.cancel();
+        const error = new Error("Request too large.");
+        error.status = 413;
+        throw error;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+  let value;
+  try { value = JSON.parse(new TextDecoder().decode(bytes)); } catch {
+    const error = new Error("Invalid JSON.");
+    error.status = 400;
+    throw error;
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    const error = new Error("Invalid JSON.");
+    error.status = 400;
+    throw error;
+  }
   return value;
 }
 function sameOrigin(request, env) {
@@ -55,8 +95,8 @@ async function providerCall(provider, model, messages, env) {
   if (provider === "gemini") {
     const contents = messages.filter((m) => m.role !== "system").map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] }));
     const system = messages.find((m) => m.role === "system")?.content || "";
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(env.GEMINI_API_KEY)}`;
-    response = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents, generationConfig: { maxOutputTokens: 2048 } }), signal: AbortSignal.timeout(90000) });
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+    response = await fetch(url, { method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY }, body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents, generationConfig: { maxOutputTokens: 2048 } }), signal: AbortSignal.timeout(90000) });
   } else {
     const grok = provider === "grok";
     const key = grok ? env.XAI_API_KEY : env.OPENROUTER_API_KEY;
@@ -138,9 +178,8 @@ async function handleApi(request, env, url) {
     const chat = await env.DB.prepare("SELECT id,title,message_count FROM chats WHERE id=? AND user_id=?").bind(chatId,user.id).first();
     if (!chat) return json({ error: "Chat not found." }, 404);
     const day = new Date().toISOString().slice(0,10), quota = Math.max(1,Math.min(500,Number(env.MAX_DAILY_MESSAGES_PER_USER || 20)));
-    const used = await env.DB.prepare("SELECT messages FROM usage WHERE user_id=? AND day=?").bind(user.id,day).first();
-    if (Number(used?.messages || 0) >= quota) return json({ error: "Daily message allowance reached. Try again tomorrow." }, 429);
-    await env.DB.prepare("INSERT INTO usage(user_id,day,messages) VALUES(?,?,1) ON CONFLICT(user_id,day) DO UPDATE SET messages=messages+1").bind(user.id,day).run();
+    const reservation = await env.DB.prepare("INSERT INTO usage(user_id,day,messages) VALUES(?,?,1) ON CONFLICT(user_id,day) DO UPDATE SET messages=messages+1 WHERE usage.messages < ? RETURNING messages").bind(user.id,day,quota).first();
+    if (!reservation) return json({ error: "Daily message allowance reached. Try again tomorrow." }, 429);
     const history = await env.DB.prepare("SELECT role,content FROM messages WHERE chat_id=? ORDER BY id DESC LIMIT 12").bind(chatId).all();
     const messages = [{ role:"system",content:"You are DIPANGKAR, a helpful and careful AI assistant. Be accurate, clearly state uncertainty, and answer in the user's language." },...(history.results || []).reverse(),{ role:"user",content:message }];
     await env.DB.prepare("INSERT INTO messages(chat_id,role,content,created_at) VALUES(?,?,?,unixepoch())").bind(chatId,"user",message).run();
@@ -168,6 +207,6 @@ export default {
       const headers = new Headers(response.headers);
       for (const [k,v] of Object.entries(security)) headers.set(k,v);
       return new Response(response.body,{status:response.status,statusText:response.statusText,headers});
-    } catch (error) { return json({ error: error instanceof Error ? error.message : "Server error." },500); }
+    } catch (error) { return json({ error: error instanceof Error ? error.message : "Server error." },Number(error?.status) || 500); }
   }
 };
