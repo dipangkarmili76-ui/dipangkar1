@@ -216,7 +216,7 @@ async function allowAuthentication(request, env, action, email) {
 async function providerCall(provider, model, messages, env) {
   if (provider === "cloudflare") {
     if (!env.AI) throw new Error("Cloudflare AI binding is unavailable.");
-    const result = await env.AI.run(model, { messages, max_tokens: 2048 });
+    const result = await env.AI.run(model, { messages, max_completion_tokens: 2048 });
     const answer = typeof result === "string" ? result :
       result?.response || result?.output_text || result?.choices?.[0]?.message?.content;
     if (typeof answer !== "string" || !answer.trim()) throw new Error("Cloudflare AI returned an empty response.");
