@@ -64,7 +64,7 @@ jobs:
             echo "::error::CLOUDFLARE_ACCOUNT_ID must be a 32-character hexadecimal Cloudflare account ID."
             exit 1
           fi
-          if [[ ! "$OWNER_EMAIL" =~ ^[^[:space:]@]+@[^[:space:]@]+\\.[^[:space:]@]+$ ]] || (( ${#OWNER_EMAIL} > 254 )); then
+          if [[ ! "$OWNER_EMAIL" =~ ^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$ ]] || (( ${#OWNER_EMAIL} > 254 )); then
             echo "::error::DIPANGKAR_ADMIN_EMAIL must be a valid email address of at most 254 characters."
             exit 1
           fi
