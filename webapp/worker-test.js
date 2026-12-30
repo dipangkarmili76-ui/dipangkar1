@@ -283,6 +283,30 @@ test("automatic routing falls back from a failed coding provider without exposin
   }
 });
 
+test("Cloudflare Workers AI uses the current supported default model", async () => {
+  const db = mockDb();
+  const calls = [];
+  const response = await worker.fetch(ownerRequest("/api/chat", {
+    chatId: "chat-1",
+    message: "Hello DIPANGKAR."
+  }), {
+    APP_ORIGIN: origin,
+    DB: db,
+    AI: {
+      async run(model, input) {
+        calls.push({ model, input });
+        return { response: "Hello from Cloudflare Workers AI." };
+      }
+    }
+  });
+  const payload = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(payload.answer, "Hello from Cloudflare Workers AI.");
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].model, "@cf/google/gemma-4-26b-a4b-it");
+  assert.equal(db.batches.length, 1);
+});
+
 test("daily quota exhaustion blocks provider calls", async () => {
   const db = mockDb({ quotaAvailable: false });
   const oldFetch = globalThis.fetch;
