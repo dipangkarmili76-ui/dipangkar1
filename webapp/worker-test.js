@@ -1,51 +1,229 @@
-import test from 'node:test';
-import assert from 'node:assert/strict';
-import worker from './worker.js';
+import test from "node:test";
+import assert from "node:assert/strict";
+import worker from "./worker.js";
 
-const env = { APP_ORIGIN: 'https://dipangkar.test' };
+const origin = "https://dipangkar.test";
+const envWithoutDb = { APP_ORIGIN: origin };
 
-test('Worker health endpoint returns service status and security headers', async () => {
-  const request = new Request('https://dipangkar.test/api/health');
-  const response = await worker.fetch(request, env);
+function request(path, options = {}) {
+  return new Request(origin + path, options);
+}
+
+function mockDb({ chatExists = true, quotaAvailable = true } = {}) {
+  const calls = [];
+  const batches = [];
+  const db = {
+    calls,
+    batches,
+    prepare(sql) {
+      let values = [];
+      const statement = {
+        sql,
+        bind(...args) {
+          values = args;
+          return statement;
+        },
+        async first() {
+          calls.push({ method: "first", sql, values });
+          if (sql.includes("FROM sessions s JOIN users")) {
+            return { id: "user-1", name: "Test Owner", email: "owner@example.test", role: "admin" };
+          }
+          if (sql.includes("INSERT INTO auth_limits")) return { hits: 1 };
+          if (sql.includes("SELECT id,title,message_count FROM chats")) {
+            return chatExists ? { id: "chat-1", title: "New chat", message_count: 0 } : null;
+          }
+          if (sql.includes("INSERT INTO usage")) return quotaAvailable ? { messages: 1 } : null;
+          return null;
+        },
+        async all() {
+          calls.push({ method: "all", sql, values });
+          return { results: [] };
+        },
+        async run() {
+          calls.push({ method: "run", sql, values });
+          return { success: true };
+        }
+      };
+      return statement;
+    },
+    async batch(statements) {
+      batches.push(statements);
+      return statements.map(() => ({ success: true }));
+    }
+  };
+  return db;
+}
+
+function ownerRequest(path, body) {
+  return request(path, {
+    method: "POST",
+    headers: {
+      origin,
+      "content-type": "application/json",
+      cookie: "dipangkar_session=test-session",
+      "cf-connecting-ip": "203.0.113.10"
+    },
+    body: JSON.stringify(body)
+  });
+}
+
+test("health endpoint returns DIPANGKAR status and hardened security headers", async () => {
+  const response = await worker.fetch(request("/api/health"), envWithoutDb);
   assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { ok: true, service: 'DIPANGKAR' });
-  assert.equal(response.headers.get('x-frame-options'), 'DENY');
-  assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+  assert.deepEqual(await response.json(), { ok: true, service: "DIPANGKAR" });
+  assert.equal(response.headers.get("x-frame-options"), "DENY");
+  assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+  assert.match(response.headers.get("content-security-policy") || "", /default-src 'self'/);
+  assert.match(response.headers.get("strict-transport-security") || "", /max-age=31536000/);
 });
 
-test('Worker rejects cross-origin mutations', async () => {
-  const request = new Request('https://dipangkar.test/api/auth/login', {
-    method: 'POST',
-    headers: { origin: 'https://attacker.test', 'content-type': 'application/json' },
-    body: JSON.stringify({ email: 'owner@example.test', password: 'not-a-password' })
-  });
-  const response = await worker.fetch(request, env);
+test("status reports provider readiness without exposing provider secrets", async () => {
+  const env = { ...envWithoutDb, OPENROUTER_API_KEY: "never-return-this", GEMINI_API_KEY: "also-secret" };
+  const response = await worker.fetch(request("/api/status"), env);
+  const payload = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(payload.providers.find((provider) => provider.id === "openrouter").configured, true);
+  assert.equal(JSON.stringify(payload).includes("never-return-this"), false);
+  assert.equal(JSON.stringify(payload).includes("also-secret"), false);
+});
+
+test("cross-origin mutation requests are rejected", async () => {
+  const response = await worker.fetch(request("/api/auth/login", {
+    method: "POST",
+    headers: { origin: "https://attacker.test", "content-type": "application/json" },
+    body: JSON.stringify({ email: "owner@example.test", password: "not-a-password" })
+  }), envWithoutDb);
   assert.equal(response.status, 403);
 });
 
-test('Worker enforces actual streamed request size when content-length is absent', async () => {
+test("mutation requests without an Origin header fail closed", async () => {
+  const response = await worker.fetch(request("/api/auth/logout", { method: "POST" }), envWithoutDb);
+  assert.equal(response.status, 403);
+});
+
+test("actual streamed request size is enforced when Content-Length is absent", async () => {
   const stream = new ReadableStream({
     start(controller) {
-      controller.enqueue(new TextEncoder().encode('x'.repeat(262145)));
+      controller.enqueue(new TextEncoder().encode("x".repeat(262145)));
       controller.close();
     }
   });
-  const request = new Request('https://dipangkar.test/api/auth/login', {
-    method: 'POST',
-    headers: { origin: 'https://dipangkar.test', 'content-type': 'application/json' },
+  const response = await worker.fetch(request("/api/auth/login", {
+    method: "POST",
+    headers: { origin, "content-type": "application/json" },
     body: stream,
-    duplex: 'half'
-  });
-  const response = await worker.fetch(request, env);
+    duplex: "half"
+  }), envWithoutDb);
   assert.equal(response.status, 413);
+  assert.equal(response.headers.get("x-frame-options"), "DENY");
 });
 
-test('Worker returns a client error for malformed JSON', async () => {
-  const request = new Request('https://dipangkar.test/api/auth/login', {
-    method: 'POST',
-    headers: { origin: 'https://dipangkar.test', 'content-type': 'application/json' },
-    body: '{'
-  });
-  const response = await worker.fetch(request, env);
-  assert.equal(response.status, 400);
+test("malformed and non-object JSON return 400", async () => {
+  for (const body of ["{", "[]", "null", '"string"']) {
+    const response = await worker.fetch(request("/api/auth/login", {
+      method: "POST",
+      headers: { origin, "content-type": "application/json" },
+      body
+    }), envWithoutDb);
+    assert.equal(response.status, 400, "body " + body + " should be rejected");
+  }
+});
+
+test("registration remains closed by default", async () => {
+  const response = await worker.fetch(ownerRequest("/api/auth/register", {
+    name: "Test User",
+    email: "user@example.test",
+    password: "a-long-test-password"
+  }), envWithoutDb);
+  assert.equal(response.status, 403);
+  assert.match((await response.json()).error, /disabled/i);
+});
+
+test("protected chat endpoints reject unauthenticated users", async () => {
+  const response = await worker.fetch(request("/api/chats"), envWithoutDb);
+  assert.equal(response.status, 401);
+});
+
+test("unexpected server errors are generic and retain security headers", async () => {
+  const response = await worker.fetch(request("/api/auth/me", {
+    headers: { cookie: "dipangkar_session=test-session" }
+  }), envWithoutDb);
+  assert.equal(response.status, 500);
+  assert.deepEqual(await response.json(), { error: "Internal server error." });
+  assert.equal(response.headers.get("x-frame-options"), "DENY");
+});
+
+test("failed provider calls do not save orphan messages and refund the reserved quota", async () => {
+  const db = mockDb();
+  const oldFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({ error: { message: "provider unavailable" } }), { status: 503 });
+  try {
+    const response = await worker.fetch(ownerRequest("/api/chat", {
+      chatId: "chat-1",
+      provider: "openrouter",
+      model: "test/model",
+      message: "hello"
+    }), {
+      APP_ORIGIN: origin,
+      OPENROUTER_API_KEY: "test-key",
+      DB: db
+    });
+    assert.equal(response.status, 502);
+    assert.equal(db.batches.length, 0, "failed provider call must not commit chat messages");
+    assert.equal(db.calls.some((call) => call.sql.includes("UPDATE usage SET messages=MAX")), true);
+  } finally {
+    globalThis.fetch = oldFetch;
+  }
+});
+
+test("successful provider calls save user and assistant messages together", async () => {
+  const db = mockDb();
+  const oldFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    choices: [{ message: { content: "Hello from DIPANGKAR." } }]
+  }), { status: 200, headers: { "content-type": "application/json" } });
+  try {
+    const response = await worker.fetch(ownerRequest("/api/chat", {
+      chatId: "chat-1",
+      provider: "openrouter",
+      model: "test/model",
+      message: "hello"
+    }), {
+      APP_ORIGIN: origin,
+      OPENROUTER_API_KEY: "test-key",
+      DB: db
+    });
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).answer, "Hello from DIPANGKAR.");
+    assert.equal(db.batches.length, 1);
+    assert.equal(db.batches[0].length, 3);
+  } finally {
+    globalThis.fetch = oldFetch;
+  }
+});
+
+test("daily quota exhaustion blocks provider calls", async () => {
+  const db = mockDb({ quotaAvailable: false });
+  const oldFetch = globalThis.fetch;
+  let providerCalled = false;
+  globalThis.fetch = async () => {
+    providerCalled = true;
+    return new Response("{}", { status: 200 });
+  };
+  try {
+    const response = await worker.fetch(ownerRequest("/api/chat", {
+      chatId: "chat-1",
+      provider: "openrouter",
+      model: "test/model",
+      message: "hello"
+    }), {
+      APP_ORIGIN: origin,
+      OPENROUTER_API_KEY: "test-key",
+      DB: db
+    });
+    assert.equal(response.status, 429);
+    assert.equal(providerCalled, false);
+  } finally {
+    globalThis.fetch = oldFetch;
+  }
 });
