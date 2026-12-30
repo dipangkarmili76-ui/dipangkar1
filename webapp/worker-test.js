@@ -9,7 +9,7 @@ function request(path, options = {}) {
   return new Request(origin + path, options);
 }
 
-function mockDb({ chatExists = true, quotaAvailable = true } = {}) {
+function mockDb({ chatExists = true, quotaAvailable = true, authHits = 1, batchFails = false } = {}) {
   const calls = [];
   const batches = [];
   const db = {
@@ -28,7 +28,7 @@ function mockDb({ chatExists = true, quotaAvailable = true } = {}) {
           if (sql.includes("FROM sessions s JOIN users")) {
             return { id: "user-1", name: "Test Owner", email: "owner@example.test", role: "admin" };
           }
-          if (sql.includes("INSERT INTO auth_limits")) return { hits: 1 };
+          if (sql.includes("INSERT INTO auth_limits")) return { hits: authHits };
           if (sql.includes("SELECT id,title,message_count FROM chats")) {
             return chatExists ? { id: "chat-1", title: "New chat", message_count: 0 } : null;
           }
@@ -48,6 +48,7 @@ function mockDb({ chatExists = true, quotaAvailable = true } = {}) {
     },
     async batch(statements) {
       batches.push(statements);
+      if (batchFails) throw new Error("private database diagnostic");
       return statements.map(() => ({ success: true }));
     }
   };
@@ -223,6 +224,65 @@ test("daily quota exhaustion blocks provider calls", async () => {
     });
     assert.equal(response.status, 429);
     assert.equal(providerCalled, false);
+  } finally {
+    globalThis.fetch = oldFetch;
+  }
+});
+
+
+test("owner email is reserved and cannot be registered as a customer", async () => {
+  const response = await worker.fetch(ownerRequest("/api/auth/register", {
+    name: "Someone",
+    email: "owner@example.test",
+    password: "a-long-test-password"
+  }), {
+    ...envWithoutDb,
+    ADMIN_EMAIL: "owner@example.test",
+    ALLOW_REGISTRATION: "true"
+  });
+  assert.equal(response.status, 403);
+  assert.match((await response.json()).error, /reserved/i);
+});
+
+test("login attempts are throttled before password verification", async () => {
+  const db = mockDb({ authHits: 21 });
+  const response = await worker.fetch(ownerRequest("/api/auth/login", {
+    email: "owner@example.test",
+    password: "wrong-password"
+  }), { ...envWithoutDb, DB: db });
+  assert.equal(response.status, 429);
+  assert.equal(db.calls.some((call) => call.sql.includes("SELECT * FROM users")), false);
+  assert.equal(response.headers.get("retry-after"), "60");
+});
+
+test("users cannot read a chat that does not belong to them", async () => {
+  const db = mockDb({ chatExists: false });
+  const response = await worker.fetch(request("/api/chats/11111111-1111-4111-8111-111111111111", {
+    headers: { cookie: "dipangkar_session=test-session" }
+  }), { ...envWithoutDb, DB: db });
+  assert.equal(response.status, 404);
+});
+
+test("D1 persistence failures return a generic error and refund quota", async () => {
+  const db = mockDb({ batchFails: true });
+  const oldFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    choices: [{ message: { content: "Generated but not saved." } }]
+  }), { status: 200, headers: { "content-type": "application/json" } });
+  try {
+    const response = await worker.fetch(ownerRequest("/api/chat", {
+      chatId: "chat-1",
+      provider: "openrouter",
+      model: "test/model",
+      message: "hello"
+    }), {
+      APP_ORIGIN: origin,
+      OPENROUTER_API_KEY: "test-key",
+      DB: db
+    });
+    assert.equal(response.status, 500);
+    assert.deepEqual(await response.json(), { error: "The response was generated but could not be saved. Please retry." });
+    assert.equal(db.calls.some((call) => call.sql.includes("UPDATE usage SET messages=MAX")), true);
   } finally {
     globalThis.fetch = oldFetch;
   }
